@@ -114,7 +114,7 @@ func TestLoginEditApplyFlow(t *testing.T) {
 	}
 
 	page = body(t)(cl.PostForm(ts.URL+"/apply", url.Values{"csrf": {csrf}, "confirm": {"120"}}))
-	if !strings.Contains(page, "Menunggu konfirmasi") {
+	if !strings.Contains(page, "Rollback otomatis") {
 		t.Fatalf("apply should be pending: %s", page)
 	}
 	page = body(t)(cl.PostForm(ts.URL+"/confirm", url.Values{"csrf": {csrf}}))

@@ -43,6 +43,12 @@ type Server struct {
 	journal journalFunc
 	bl      *blocklist.Manager
 	ids     *ids.Manager
+	upd     updateState
+
+	// Version is the running fwos version; with UpdateRepo set the panel
+	// checks GitHub for newer releases. UpdateAPI overrides the GitHub API
+	// URL (tests).
+	Version, UpdateRepo, UpdateAPI string
 }
 
 func New(a *apply.Applier) (*Server, error) {
@@ -54,6 +60,7 @@ func New(a *apply.Applier) (*Server, error) {
 		"bytes": humanBytes,
 		"join":  strings.Join,
 		"inc":   func(i int) int { return i + 1 },
+		"has":   slices.Contains[[]string],
 		"until": func(t time.Time) int { return max(0, int(time.Until(t).Seconds())) },
 		"when": func(t time.Time) string {
 			if t.IsZero() {
@@ -90,6 +97,9 @@ func (s *Server) ListenAndServe() error {
 	go s.traffic.run()
 	go s.blocklistLoop()
 	go s.idsLoop()
+	if s.UpdateRepo != "" {
+		go s.updateLoop()
+	}
 	cert, err := loadOrCreateCert(filepath.Join(s.a.StateDir(), "tls"), c.System.Hostname)
 	if err != nil {
 		return fmt.Errorf("tls: %w", err)
@@ -152,9 +162,19 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("POST /network/routes/save", s.routeSave)
 	authed.HandleFunc("POST /network/routes/delete", s.routeDelete)
 	authed.HandleFunc("POST /network/system", s.systemSave)
+	authed.HandleFunc("POST /network/management", s.managementSave)
+	authed.HandleFunc("POST /blocklist/settings", s.blocklistSettings)
+	authed.HandleFunc("POST /blocklist/feeds/add", s.feedSave)
+	authed.HandleFunc("POST /blocklist/feeds/{name}/{op}", s.feedOp)
+	authed.HandleFunc("POST /wireguard/settings", s.wireguardSettings)
+	authed.HandleFunc("POST /ids/settings", s.idsSettings)
 	authed.HandleFunc("GET /wireguard", s.wireguardPage)
 	authed.HandleFunc("POST /wireguard/peers/add", s.wireguardAdd)
 	authed.HandleFunc("POST /wireguard/peers/{name}/{op}", s.wireguardPeerOp)
+	authed.HandleFunc("GET /system", s.systemPage)
+	authed.HandleFunc("POST /system/token", s.systemToken)
+	authed.HandleFunc("POST /system/check", s.systemCheck)
+	authed.HandleFunc("POST /system/update", s.systemUpdate)
 	mux.Handle("/", s.requireAuth(authed))
 
 	return secureHeaders(mux)
@@ -196,6 +216,9 @@ type page struct {
 	Pending  bool
 	Deadline time.Time
 	Dirty    bool
+	Back     string // current page, where apply/confirm return to
+	Version  string
+	Update   string // newer release available
 	Msg, Err string
 	Cfg      *config.Config
 	Data     any
@@ -210,9 +233,20 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, c *
 	}
 	p.Deadline, p.Pending = s.a.Pending()
 	p.Dirty = s.dirty()
+	p.Back, p.Version, p.Update = r.URL.Path, s.Version, s.latestUpdate()
 	if err := s.pages[name].Execute(w, p); err != nil {
 		log.Printf("template %s: %v", name, err)
 	}
+}
+
+// backTo is the page a form came from (its "back" field) if that is a
+// local path, else def.
+func backTo(r *http.Request, def string) string {
+	b := r.PostFormValue("back")
+	if !strings.HasPrefix(b, "/") || strings.HasPrefix(b, "//") || strings.ContainsAny(b, "\\?#\r\n") {
+		return def
+	}
+	return b
 }
 
 func redirect(w http.ResponseWriter, r *http.Request, to, key, msg string) {
@@ -275,7 +309,7 @@ func (s *Server) mutateMsg(w http.ResponseWriter, r *http.Request, back string, 
 		redirect(w, r, back, "err", err.Error())
 		return
 	}
-	msg := "Tersimpan di kandidat. Buka menu Terapkan untuk mengaktifkan."
+	msg := "Tersimpan. Klik Terapkan (tombol hijau di atas) untuk mengaktifkan."
 	if extra != "" {
 		msg = extra + " " + msg
 	}
@@ -501,26 +535,26 @@ func (s *Server) applyPost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	if err != nil {
-		redirect(w, r, "/apply", "err", err.Error())
+		redirect(w, r, backTo(r, "/apply"), "err", err.Error())
 		return
 	}
-	redirect(w, r, "/apply", "msg", fmt.Sprintf("Diterapkan. Konfirmasi dalam %d detik atau konfigurasi otomatis dikembalikan.", secs))
+	redirect(w, r, backTo(r, "/apply"), "msg", fmt.Sprintf("Diterapkan. Klik Konfirmasi dalam %d detik jika panel masih bisa diakses; kalau tidak, konfigurasi otomatis dikembalikan.", secs))
 }
 
 func (s *Server) confirmPost(w http.ResponseWriter, r *http.Request) {
 	if err := s.a.Confirm(); err != nil {
-		redirect(w, r, "/apply", "err", err.Error())
+		redirect(w, r, backTo(r, "/apply"), "err", err.Error())
 		return
 	}
-	redirect(w, r, "/apply", "msg", "Konfigurasi dikonfirmasi dan permanen.")
+	redirect(w, r, backTo(r, "/apply"), "msg", "Konfigurasi dikonfirmasi dan permanen.")
 }
 
 func (s *Server) rollbackPost(w http.ResponseWriter, r *http.Request) {
 	if err := s.bl.Preserve(s.a.Rollback); err != nil {
-		redirect(w, r, "/apply", "err", err.Error())
+		redirect(w, r, backTo(r, "/apply"), "err", err.Error())
 		return
 	}
-	redirect(w, r, "/apply", "msg", "Dikembalikan ke konfigurasi terakhir yang dikonfirmasi.")
+	redirect(w, r, backTo(r, "/apply"), "msg", "Dikembalikan ke konfigurasi terakhir yang dikonfirmasi.")
 }
 
 func (s *Server) discardPost(w http.ResponseWriter, r *http.Request) {
@@ -531,10 +565,10 @@ func (s *Server) discardPost(w http.ResponseWriter, r *http.Request) {
 		err = c.Save(s.a.CandidatePath())
 	}
 	if err != nil {
-		redirect(w, r, "/apply", "err", err.Error())
+		redirect(w, r, backTo(r, "/apply"), "err", err.Error())
 		return
 	}
-	redirect(w, r, "/apply", "msg", "Perubahan kandidat dibuang.")
+	redirect(w, r, backTo(r, "/apply"), "msg", "Perubahan kandidat dibuang.")
 }
 
 // humanUptime renders 968h32m as "40 hari 8 jam".

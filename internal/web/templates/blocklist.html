@@ -8,7 +8,7 @@
 </div>
 
 {{if not $d.BL.Active}}
-<p class="flash warn">Feed dan auto-ban <b>nonaktif</b> karena <code>blocklist.zones</code> kosong pada konfigurasi yang berjalan. Blokir manual tetap berfungsi. Atur di <a href="/config">Konfigurasi</a>, lalu terapkan.</p>
+<p class="flash warn">Feed dan auto-ban <b>nonaktif</b> karena <code>blocklist.zones</code> kosong pada konfigurasi yang berjalan. Blokir manual tetap berfungsi. Pilih zona di <a href="#settings">Pengaturan</a> di bawah, lalu Terapkan.</p>
 {{end}}
 
 <div class="stats">
@@ -55,15 +55,44 @@
   <h2>Feed</h2>
   <form method="post" action="/blocklist/update"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost" {{if not $d.BL.Active}}disabled{{end}}>Perbarui sekarang</button></form>
 </div>
-<p class="muted">Diperbarui otomatis tiap {{$d.BL.UpdateHours}} jam. Jika satu feed gagal diunduh, salinan terakhir yang berhasil tetap dipakai. Feed ditambah atau dihapus lewat <a href="/config">Konfigurasi</a> (<code>blocklist.feeds</code>).</p>
+<p class="muted">Diperbarui otomatis tiap {{$d.BL.UpdateHours}} jam. Jika satu feed gagal diunduh, salinan terakhir yang berhasil tetap dipakai. Perubahan feed berlaku setelah Terapkan.</p>
 <div class="table-wrap"><table>
-<thead><tr><th>Nama</th><th class="col-url">URL</th><th class="num">Prefix</th><th>Berhasil terakhir</th><th>Status</th></tr></thead>
+<thead><tr><th>Nama</th><th class="col-url">URL</th><th class="num">Prefix</th><th>Berhasil terakhir</th><th>Status</th><th></th></tr></thead>
 <tbody>
 {{range $d.Feeds}}
 <tr class="{{if .Disabled}}off{{end}}">
   <td><b title="{{.URL}}">{{.Name}}</b></td><td class="url col-url"><code>{{.URL}}</code></td><td class="num">{{.State.Count}}</td><td>{{when .State.Updated}}</td>
   <td>{{if .Disabled}}<span class="tag">nonaktif</span>{{else if .State.Error}}<span class="pill bad" title="{{.State.Error}}">gagal</span> <small class="muted">{{.State.Error}}</small>{{else if .State.Updated.IsZero}}<span class="tag">belum diunduh</span>{{else}}<span class="pill ok">OK</span>{{end}}</td>
+  <td class="ops">
+    <form method="post" action="/blocklist/feeds/{{.Name}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
+    <form method="post" action="/blocklist/feeds/{{.Name}}/delete" data-confirm="Hapus feed {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>
+  </td>
 </tr>
-{{else}}<tr><td colspan="5" class="muted">Belum ada feed.</td></tr>{{end}}
+{{else}}<tr><td colspan="6" class="muted">Belum ada feed.</td></tr>{{end}}
 </tbody></table></div>
+<form class="card form inline-form" method="post" action="/blocklist/feeds/add">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <label>Nama feed<input name="name" required pattern="[a-z0-9_\-]{1,24}" placeholder="firehol1"></label>
+  <label class="grow">URL <small class="muted">daftar IP/CIDR, satu per baris</small><input name="url" type="url" required placeholder="https://…/firehol_level1.netset"></label>
+  <button>Tambah feed</button>
+</form>
+
+{{with .Cfg.Blocklist}}
+<h2 id="settings">Pengaturan</h2>
+<form class="card form" method="post" action="/blocklist/settings">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <div class="grid">
+    <fieldset class="wide"><legend>Zona yang dilindungi feed &amp; auto-ban <small class="muted">biasanya zona ke internet</small></legend>
+      {{$z := .Zones}}{{range $.Cfg.Zones}}<label class="check"><input type="checkbox" name="zones" value="{{.}}" {{if has $z .}}checked{{end}}> {{.}}</label>{{end}}
+    </fieldset>
+    <label class="check"><input type="checkbox" name="outbound" {{if .Outbound}}checked{{end}}> Blokir juga koneksi keluar ke alamat di feed</label>
+    <label>Update feed tiap (jam)<input name="update_hours" type="number" min="1" value="{{.UpdateHours}}"></label>
+    <label class="check"><input type="checkbox" name="auto" {{if .Auto.Enabled}}checked{{end}}> Auto-ban aktif</label>
+    <label>Auto-ban: batas koneksi terblokir per menit<input name="threshold" type="number" min="1" value="{{.Auto.Threshold}}"></label>
+    <label>Lama ban (menit)<input name="ban_minutes" type="number" min="1" value="{{.Auto.BanMinutes}}"></label>
+    <label class="wide">Jangan pernah blokir <small class="muted">IP/CIDR pengecualian, pisahkan dengan koma</small><input name="allow" value="{{join .Allow ", "}}"></label>
+  </div>
+  <div class="row"><button>Simpan</button></div>
+</form>
+{{end}}
 {{end}}

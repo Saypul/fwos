@@ -169,6 +169,8 @@ reboot
 
 Web UI: `https://<ip-fwos>:8443` (sertifikat self-signed dibuat otomatis). Membuka `http://` ke port yang sama otomatis dialihkan ke `https://`, termasuk lewat port NAT.
 
+Setiap menu bisa mengubah konfigurasi: Jaringan (interface, route, hostname/DNS, akses manajemen), Rules, Objek, Blocklist (feed, zona, auto-ban), VPN (server & peer) dan IDS (mode, zona, rule drop). Setelah menyimpan, tombol hijau **Terapkan** muncul di atas halaman itu juga; lalu klik **Konfirmasi** selama panel masih bisa diakses. **Sistem → config.yaml** menampilkan seluruh `/etc/fwos/config.yaml` sebagai teks untuk diedit manual, sama seperti dari CLI.
+
 ## Jaringan (interface & route)
 
 Menu **Jaringan** mengatur interface (device, VLAN, zona, alamat, MTU), routing statis, hostname dan DNS tanpa menyentuh YAML. NIC yang terdeteksi tapi belum dipakai ditampilkan untuk dipilih.
@@ -303,6 +305,8 @@ fwctl update -check         # lihat versi terpasang vs tersedia
 fwctl update                # pasang rilis terbaru
 fwctl update -tag v0.11.0   # pasang versi tertentu (juga untuk turun versi)
 ```
+
+**Dari panel web (sejak 0.13.0):** menu **Sistem → Update**. Simpan token di sana sekali; panel mengecek GitHub tiap 6 jam dan menampilkan **"Update tersedia"** di pojok kanan atas. Klik, lalu **Pasang**; panel dimulai ulang dan Anda login lagi.
 
 Perubahan ruleset dari versi baru berlaku setelah apply berikutnya (panel: **Terapkan**, atau `fwctl apply`). Update paket Debian tetap lewat `apt update && apt upgrade`.
 

@@ -26,23 +26,34 @@
     <a href="/ids" {{if eq .Page "ids"}}class="on"{{end}}>IDS / IPS</a>
     <a href="/wireguard" {{if or (eq .Page "wireguard") (eq .Page "wg_peer")}}class="on"{{end}}>VPN</a>
     <span class="group">Sistem</span>
-    <a href="/config" {{if eq .Page "config"}}class="on"{{end}}>Konfigurasi</a>
+    <a href="/apply" {{if eq .Page "apply"}}class="on"{{end}}>Perubahan{{if .Dirty}} <span class="badge">baru</span>{{end}}</a>
+    <a href="/config" {{if eq .Page "config"}}class="on"{{end}}>config.yaml</a>
+    <a href="/system" {{if eq .Page "system"}}class="on"{{end}}>Update{{if .Update}} <span class="badge">1</span>{{end}}</a>
   </nav>
   <div class="side-foot">
-    <a href="/apply" class="btn apply{{if eq .Page "apply"}} on{{end}}">Terapkan{{if .Dirty}} <span class="badge">baru</span>{{end}}</a>
     <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ghost">Keluar</button></form>
   </div>
 </aside>
 {{end}}
 <div class="body">
-{{if not .CSRF}}{{else if .Pending}}
+{{if .CSRF}}
+<div class="topbar">
+  {{if .Update}}<a class="update-note" href="/system"><span class="dot"></span>Update tersedia: fwos {{.Update}}</a>{{end}}
+  {{with .Version}}<span class="muted">fwos {{.}}</span>{{end}}
+</div>
+{{if .Pending}}
 <div class="banner warn">
-  <span>Menunggu konfirmasi. Rollback otomatis dalam <b data-countdown="{{until .Deadline}}">{{until .Deadline}}</b> detik.</span>
-  <form method="post" action="/confirm"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="go">Konfirmasi</button></form>
-  <form method="post" action="/rollback"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ghost">Rollback sekarang</button></form>
+  <span>Perubahan sudah diterapkan. Masih bisa mengakses panel? Klik <b>Konfirmasi</b>. Rollback otomatis dalam <b data-countdown="{{until .Deadline}}">{{until .Deadline}}</b> detik.</span>
+  <form method="post" action="/confirm"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}"><button class="go">Konfirmasi</button></form>
+  <form method="post" action="/rollback"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}"><button class="ghost">Rollback sekarang</button></form>
 </div>
 {{else if .Dirty}}
-<div class="banner info"><span>Ada perubahan yang belum diterapkan.</span><a class="btn go" href="/apply">Tinjau &amp; terapkan</a></div>
+<div class="banner info">
+  <span>Ada perubahan yang belum aktif. <a href="/apply">Lihat perubahan</a></span>
+  <form method="post" action="/apply"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}"><input type="hidden" name="confirm" value="120"><button class="go">Terapkan</button></form>
+  <form method="post" action="/discard" data-confirm="Buang semua perubahan yang belum diterapkan?"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}"><button class="ghost">Batalkan</button></form>
+</div>
+{{end}}
 {{end}}
 <main>
 {{if .Msg}}<p class="flash ok">{{.Msg}}</p>{{end}}

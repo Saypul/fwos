@@ -136,6 +136,7 @@ func main() {
 	case "serve":
 		var s *web.Server
 		if s, err = web.New(a); err == nil {
+			s.Version, s.UpdateRepo = version, updateRepo
 			err = s.ListenAndServe()
 		}
 	default:
@@ -179,22 +180,18 @@ func initCmd(a *apply.Applier, allow string) error {
 }
 
 func updateCmd(a *apply.Applier, check, force, setToken bool, tag string) error {
-	tokenFile := filepath.Join(a.StateDir(), "github-token")
 	if setToken {
 		tok, err := readSecret("GitHub token (read-only access to " + updateRepo + "): ")
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(tokenFile, []byte(strings.TrimSpace(tok)+"\n"), 0o600); err != nil {
+		if err := update.SaveToken(a.StateDir(), tok); err != nil {
 			return err
 		}
-		fmt.Println("token saved to", tokenFile)
+		fmt.Println("token saved to", update.TokenPath(a.StateDir()))
 		return nil
 	}
-	token := os.Getenv("FWOS_GITHUB_TOKEN")
-	if b, err := os.ReadFile(tokenFile); err == nil && token == "" {
-		token = strings.TrimSpace(string(b))
-	}
+	token := update.LoadToken(a.StateDir())
 	u := &update.Updater{Repo: updateRepo, Token: token, API: "https://api.github.com", Client: &http.Client{Timeout: 5 * time.Minute}}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -210,15 +207,7 @@ func updateCmd(a *apply.Applier, check, force, setToken bool, tag string) error 
 	if check {
 		return nil
 	}
-	data, err := u.Tarball(ctx, r)
-	if err != nil {
-		return err
-	}
-	root := a.Root
-	if root == "" {
-		root = "/"
-	}
-	files, err := update.Install(data, root)
+	files, err := u.Upgrade(ctx, r, a.Root)
 	for _, f := range files {
 		fmt.Println("  updated", f)
 	}

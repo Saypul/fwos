@@ -12,15 +12,9 @@
 {{if not $d.IDS.Enabled}}
 <div class="card">
   <h2>IDS belum aktif</h2>
-  <p>Suricata dengan ET Open (±54.000 rule) memakai sekitar <b>650 MB RAM, puncak ±900 MB saat update rule</b>. VM ini punya {{if $d.MemMB}}<b>{{$d.MemMB}} MB</b>{{else}}RAM yang tidak terbaca{{end}}{{if $d.LowMem}}, <b>naikkan dulu ke minimal 2 GB (nyaman 3 GB)</b> di Proxmox{{end}}. Lalu set di <a href="/config">Konfigurasi</a> dan terapkan:</p>
-<pre class="snippet">ids:
-  enabled: true
-  mode: ips            # atau ids (hanya alert)
-  zones: [core]        # trafik dari/ke sisi internet
-  drop:
-    - group:emerging-malware.rules
-    - group:emerging-exploit.rules</pre>
-  <p class="muted">Saran: mulai dengan <code>mode: ids</code> selama beberapa hari, matikan signature yang ternyata false positive, baru pindah ke <code>ips</code>.</p>
+  <p>Suricata dengan ET Open (±54.000 rule) memakai sekitar <b>650 MB RAM, puncak ±900 MB saat update rule</b>. VM ini punya {{if $d.MemMB}}<b>{{$d.MemMB}} MB</b>{{else}}RAM yang tidak terbaca{{end}}{{if $d.LowMem}}, <b>naikkan dulu ke minimal 2 GB (nyaman 3 GB)</b> di Proxmox{{end}}. Isi pengaturan berikut, centang <b>IDS aktif</b>, simpan, lalu Terapkan.</p>
+  <p class="muted">Saran: mulai dengan mode <b>ids</b> selama beberapa hari, matikan signature yang ternyata false positive, baru pindah ke <b>ips</b>.</p>
+  {{template "idsform" .}}
 </div>
 {{else}}
 
@@ -63,5 +57,33 @@
 <td class="ops"><form method="post" action="/ids/enable"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="sid" value="{{.SID}}"><button class="ghost">Aktifkan lagi</button></form></td></tr>
 {{else}}<tr><td colspan="4" class="muted">Belum ada.</td></tr>{{end}}
 </tbody></table></div>
+
+<details class="card help">
+  <summary>Pengaturan IDS</summary>
+  {{template "idsform" .}}
+</details>
 {{end}}
 {{end}}
+{{define "idsform"}}{{with .Cfg.IDS}}
+<form class="form" method="post" action="/ids/settings">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <div class="grid">
+    <label class="check wide"><input type="checkbox" name="enabled" {{if .Enabled}}checked{{end}}> IDS aktif</label>
+    <label>Mode
+      <select name="mode">
+        <option value="ids" {{if eq .Mode "ids"}}selected{{end}}>ids: hanya alert</option>
+        <option value="ips" {{if eq .Mode "ips"}}selected{{end}}>ips: periksa inline &amp; blokir</option>
+      </select></label>
+    <label>Thread antrean IPS<input name="threads" type="number" min="1" max="16" value="{{.Threads}}"></label>
+    <label>Update rule tiap (jam)<input name="update_hours" type="number" min="1" value="{{.UpdateHours}}"></label>
+    <fieldset class="wide"><legend>Periksa trafik dari/ke zona <small class="muted">biasanya zona ke internet</small></legend>
+      {{$z := .Zones}}{{range $.Cfg.Zones}}<label class="check"><input type="checkbox" name="zones" value="{{.}}" {{if has $z .}}checked{{end}}> {{.}}</label>{{end}}
+    </fieldset>
+    <label class="wide">HOME_NET <small class="muted">opsional; kosong = dihitung dari interface, route dan VPN</small><input name="home_net" value="{{join .HomeNet ", "}}"></label>
+    <label class="wide">Rule yang memblokir di mode ips <small class="muted">satu per baris: SID, group:&lt;file&gt;.rules atau re:&lt;teks&gt;</small>
+      <textarea name="drop" rows="4" spellcheck="false" placeholder="group:emerging-malware.rules">{{range .Drop}}{{.}}
+{{end}}</textarea></label>
+  </div>
+  <div class="row"><button>Simpan</button></div>
+</form>
+{{end}}{{end}}

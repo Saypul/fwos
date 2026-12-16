@@ -1,7 +1,7 @@
 {{define "content"}}
 {{$d := .Data}}
 <h1>Peer {{$d.Peer.Name}} ditambahkan</h1>
-<p class="flash warn"><b>Simpan sekarang.</b> {{if $d.Own}}Config ini berisi preshared key yang tidak akan ditampilkan lagi.{{else}}Private key perangkat ini tidak disimpan di firewall dan tidak akan ditampilkan lagi.{{end}} Peer aktif setelah Anda <a href="/apply">menerapkan</a> perubahan.</p>
+<p class="flash warn"><b>Simpan sekarang.</b> {{if $d.Own}}Config ini berisi preshared key yang tidak akan ditampilkan lagi.{{else}}Private key perangkat ini tidak disimpan di firewall dan tidak akan ditampilkan lagi.{{end}} Peer aktif setelah Anda klik <b>Terapkan</b> di atas.</p>
 {{if $d.NoEndpoint}}<p class="flash warn">Ganti <code>&lt;IP-PUBLIK-VYOS&gt;</code> di baris Endpoint dengan IP publik VyOS.</p>{{end}}
 <div class="peer-out">
   {{with $d.QR}}

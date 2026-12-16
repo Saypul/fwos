@@ -95,5 +95,14 @@
   <label class="grow">DNS <small class="muted">dipakai firewall sendiri (update feed, dll.)</small><input name="dns" value="{{join .Cfg.System.DNS ", "}}"></label>
   <button>Simpan</button>
 </form>
-<p class="muted">Akses manajemen (<code>management.allow</code>, SSH, port web) diubah lewat <a href="/config">Konfigurasi</a>.</p>
+
+<h2>Akses manajemen</h2>
+<form class="card form inline-form" method="post" action="/network/management">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <label class="grow">Boleh akses panel &amp; SSH dari <small class="muted">CIDR, pisahkan dengan koma</small><input name="allow" value="{{join .Cfg.Management.Allow ", "}}" required></label>
+  <label>Port panel web<input name="web_port" type="number" min="1" max="65535" value="{{.Cfg.Management.WebPort}}"></label>
+  <label class="check"><input type="checkbox" name="ssh" {{if .Cfg.Management.SSH}}checked{{end}}> SSH aktif</label>
+  <button>Simpan</button>
+</form>
+<p class="muted">Hati-hati: jika jaringan Anda sendiri tidak tercantum, akses panel terputus setelah Terapkan, lalu dikembalikan otomatis karena tidak dikonfirmasi.</p>
 {{end}}

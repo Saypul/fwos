@@ -1,4 +1,4 @@
-VERSION ?= 0.12.1
+VERSION ?= 0.13.0
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o bin/fwctl ./cmd/fwctl

@@ -26,5 +26,5 @@
 <thead><tr><th>Tujuan</th><th>Gateway</th></tr></thead>
 <tbody>{{range .Cfg.Routes}}<tr><td><code>{{.To}}</code></td><td><code>{{.Via}}</code></td></tr>{{else}}<tr><td colspan="2" class="muted">Tidak ada</td></tr>{{end}}</tbody>
 </table></div>
-<p class="muted">Interface dan routing diubah di menu <a href="/network">Jaringan</a>; akses manajemen lewat <a href="/config">Konfigurasi</a>.</p>
+<p class="muted">Interface dan routing diubah di menu <a href="/network">Jaringan</a>; termasuk akses manajemen. Semua pengaturan juga bisa diedit langsung sebagai teks di <a href="/config">config.yaml</a>.</p>
 {{end}}

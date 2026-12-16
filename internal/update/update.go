@@ -260,3 +260,44 @@ func parse(v string) ([3]int, bool) {
 	}
 	return out, true
 }
+
+// TokenPath is where the GitHub token for a private repository is kept.
+func TokenPath(stateDir string) string { return filepath.Join(stateDir, "github-token") }
+
+// LoadToken returns $FWOS_GITHUB_TOKEN, else the stored token, else "".
+func LoadToken(stateDir string) string {
+	if t := os.Getenv("FWOS_GITHUB_TOKEN"); t != "" {
+		return t
+	}
+	b, _ := os.ReadFile(TokenPath(stateDir))
+	return strings.TrimSpace(string(b))
+}
+
+// SaveToken stores the token readable by root only; an empty token removes
+// it.
+func SaveToken(stateDir, token string) error {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		err := os.Remove(TokenPath(stateDir))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if strings.ContainsAny(token, " \t\r\n") {
+		return errors.New("token must be a single word")
+	}
+	return os.WriteFile(TokenPath(stateDir), []byte(token+"\n"), 0o600)
+}
+
+// Upgrade downloads release r, verifies it and installs it under root.
+func (u *Updater) Upgrade(ctx context.Context, r *Release, root string) ([]string, error) {
+	data, err := u.Tarball(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	if root == "" {
+		root = "/"
+	}
+	return Install(data, root)
+}

@@ -1,0 +1,33 @@
+{{define "content"}}
+{{$csrf := .CSRF}}
+<h1>Update fwos</h1>
+<p class="muted">Pasang versi baru dari GitHub tanpa install ulang. Config, password, VPN dan ruleset yang aktif tidak berubah.</p>
+
+<div class="card">
+  <dl class="facts">
+    <dt>Versi terpasang</dt><dd><b>{{.Data.Version}}</b></dd>
+    <dt>Versi terbaru</dt><dd>{{if .Data.Latest}}<span class="pill ok">{{.Data.Latest}} tersedia</span>{{else if .Data.CheckErr}}<span class="muted">tidak diketahui</span>{{else if .Data.Checked.IsZero}}<span class="muted">belum dicek</span>{{else}}sudah terbaru{{end}}</dd>
+    <dt>Terakhir dicek</dt><dd>{{when .Data.Checked}}{{if .Data.CheckErr}} · <span class="badge-err">{{.Data.CheckErr}}</span>{{end}}</dd>
+    <dt>Token GitHub</dt><dd>{{if .Data.HasToken}}tersimpan{{else}}<span class="muted">belum ada (wajib, repo {{.Data.Repo}} privat)</span>{{end}}</dd>
+  </dl>
+  <div class="row">
+    {{if .Data.Latest}}
+    <form method="post" action="/system/update" data-confirm="Pasang fwos {{.Data.Latest}}? Panel akan dimulai ulang dan Anda perlu login lagi.">
+      <input type="hidden" name="csrf" value="{{$csrf}}"><button class="go">Pasang {{.Data.Latest}}</button>
+    </form>
+    {{end}}
+    <form method="post" action="/system/check"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">Cek sekarang</button></form>
+  </div>
+</div>
+
+<form class="card form" method="post" action="/system/token">
+  <h2>Token GitHub</h2>
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <p class="muted">Buat di GitHub: Settings → Developer settings → Fine-grained tokens, repository <code>{{.Data.Repo}}</code>, permission <b>Contents: Read-only</b>. Kosongkan lalu simpan untuk menghapus token.</p>
+  <div class="inline-form">
+    <label class="grow">Token<input type="password" name="token" autocomplete="off" placeholder="github_pat_…"></label>
+    <button>Simpan &amp; cek</button>
+  </div>
+</form>
+<p class="muted">Dari CLI: <code>fwctl update -check</code> lalu <code>fwctl update</code>.</p>
+{{end}}

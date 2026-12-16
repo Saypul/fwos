@@ -1,6 +1,6 @@
 {{define "content"}}
-<h1>Konfigurasi (YAML)</h1>
-<p class="muted">Interface, routing, DNS dan akses manajemen. Disimpan ke kandidat setelah lolos validasi; belum aktif sampai diterapkan.</p>
+<h1>config.yaml</h1>
+<p class="muted">Seluruh konfigurasi fwos sebagai teks, sama dengan <code>/etc/fwos/config.yaml</code> yang diedit dari CLI. Semua menu lain menyunting file yang sama. Disimpan setelah lolos validasi; aktif setelah Terapkan.</p>
 <form class="card form" method="post" action="/config">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <textarea name="yaml" class="code" rows="32" spellcheck="false">{{.Data}}</textarea>

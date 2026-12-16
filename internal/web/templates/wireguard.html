@@ -10,17 +10,12 @@
 {{if not $d.WG.Enabled}}
 <div class="card">
   <h2>WireGuard belum aktif</h2>
-  <p>Tambahkan bagian berikut di <a href="/config">Konfigurasi</a>, lalu terapkan:</p>
-<pre class="snippet">wireguard:
-  enabled: true
-  listen_zones: [core]
-  addresses: [10.99.0.1/24]
-  endpoint: &lt;ip-publik-vyos&gt;:51820
-  allow_management: true</pre>
+  <p class="muted">Isi pengaturan berikut, centang <b>WireGuard aktif</b>, simpan, lalu Terapkan.</p>
+  {{template "wgform" .}}
 </div>
 {{else}}
 
-{{if not $d.Running}}<p class="flash warn">WireGuard aktif di kandidat tapi belum diterapkan. Buka <a href="/apply">Terapkan</a>.</p>{{end}}
+{{if not $d.Running}}<p class="flash warn">WireGuard sudah diaktifkan tapi belum diterapkan: klik <b>Terapkan</b> di atas.</p>{{end}}
 {{if not $d.WG.Endpoint}}<p class="flash warn"><code>wireguard.endpoint</code> kosong: config klien akan berisi placeholder alamat publik VyOS yang harus diisi manual.</p>{{end}}
 
 <div class="stats">
@@ -71,9 +66,14 @@
     <label class="check"><input type="checkbox" name="full_tunnel"> Semua trafik internet lewat VPN (full tunnel)</label>
   </div>
   <p class="muted">Klien memakai DNS <code>{{join $d.DNS ", "}}</code>; pastikan ada rule yang mengizinkan zona <code>{{$d.WG.Zone}}</code> ke DNS itu (port 53).</p>
-  <p class="muted">Alamat berikutnya: <code>{{$d.Next}}</code>. Tanpa full tunnel, klien hanya merutekan <code>{{$d.DefaultAllowed}}</code> ke VPN. Peer baru aktif setelah <a href="/apply">diterapkan</a>; peer lain tidak terputus.</p>
+  <p class="muted">Alamat berikutnya: <code>{{$d.Next}}</code>. Tanpa full tunnel, klien hanya merutekan <code>{{$d.DefaultAllowed}}</code> ke VPN. Peer baru aktif setelah diterapkan; peer lain tidak terputus.</p>
   <div class="row"><button>Tambah peer</button></div>
 </form>
+
+<details class="card help">
+  <summary>Pengaturan server VPN</summary>
+  {{template "wgform" .}}
+</details>
 
 <details class="card help">
   <summary>Konfigurasi di VyOS (port forward &amp; route)</summary>
@@ -92,3 +92,22 @@ save</pre>
 </details>
 {{end}}
 {{end}}
+{{define "wgform"}}{{with .Cfg.WireGuard}}
+<form class="form" method="post" action="/wireguard/settings">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <div class="grid">
+    <label class="check wide"><input type="checkbox" name="enabled" {{if .Enabled}}checked{{end}}> WireGuard aktif</label>
+    <fieldset class="wide"><legend>Terima koneksi VPN dari zona <small class="muted">zona tempat port UDP datang, biasanya ke arah internet</small></legend>
+      {{$lz := .ListenZones}}{{$vz := .Zone}}{{range $.Cfg.Zones}}{{if ne . $vz}}<label class="check"><input type="checkbox" name="listen_zones" value="{{.}}" {{if has $lz .}}checked{{end}}> {{.}}</label>{{end}}{{end}}
+    </fieldset>
+    <label>Port UDP<input name="listen_port" type="number" min="1" max="65535" value="{{.ListenPort}}"></label>
+    <label>Alamat tunnel server <small class="muted">CIDR</small><input name="addresses" value="{{join .Addresses ", "}}" placeholder="10.99.0.1/24"></label>
+    <label>Endpoint publik <small class="muted">IP/host publik:port, dipakai di config klien</small><input name="endpoint" value="{{.Endpoint}}" placeholder="203.0.113.10:51820"></label>
+    <label>MTU <small class="muted">kosong = otomatis</small><input name="mtu" type="number" min="0" value="{{if .MTU}}{{.MTU}}{{end}}"></label>
+    <label>DNS untuk klien <small class="muted">opsional</small><input name="client_dns" value="{{join .ClientDNS ", "}}"></label>
+    <label>Jaringan yang dirutekan klien <small class="muted">opsional, default: jaringan internal</small><input name="client_allowed_ips" value="{{join .ClientAllowedIPs ", "}}"></label>
+    <label class="check wide"><input type="checkbox" name="allow_management" {{if .AllowManagement}}checked{{end}}> Panel &amp; SSH boleh diakses lewat VPN</label>
+  </div>
+  <div class="row"><button>Simpan</button></div>
+</form>
+{{end}}{{end}}
