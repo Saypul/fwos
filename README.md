@@ -16,9 +16,11 @@ ISP ── VyOS (IP statis, NAT)
 
 ## Mulai cepat
 
-1. Unduh `fwos-<versi>-installer-amd64.iso` dari halaman **Releases** repo ini (cek dengan file `.sha256`).
-2. Boot di VM Proxmox → *Install fwos* → isi password root dan konfirmasi disk.
-3. Installer menanyakan langkah demi langkah: IP fwos, gateway, DNS, password root, jaringan yang boleh mengelola, password panel web, lalu konfirmasi disk. Setelah reboot fwos langsung aktif, tanpa wizard.
+1. Unduh ISO dari halaman **Releases** repo ini (cek dengan file `.sha256`):
+   - `fwos-<versi>-offline-amd64.iso` (±850 MB): **tanpa internet**, untuk bare metal atau jaringan tertutup; sudah membawa firmware NIC/RAID;
+   - `fwos-<versi>-installer-amd64.iso` (±70 MB): paket diunduh saat instalasi, jadi butuh internet.
+2. Boot di VM Proxmox atau server (USB/IPMI) → *Install fwos*.
+3. Installer menanyakan langkah demi langkah: NIC manajemen (bila lebih dari satu), IP fwos, gateway, DNS, password root, jaringan yang boleh mengelola, password panel web, disk tujuan (bila lebih dari satu), lalu konfirmasi disk. Setelah reboot fwos langsung aktif, tanpa wizard.
 4. Buka panel `https://<ip-fwos>:8443` atau `ssh root@<ip-fwos>`. Interface lain, zona, rule, VPN dan IDS diatur dari panel, seperti setup awal FortiGate.
 
 Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[docs/TESTING.md](docs/TESTING.md)**.
@@ -34,7 +36,7 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **Blocklist** | Feed (Spamhaus DROP, FireHOL, dll.) diperbarui otomatis, blokir manual seketika (juga dari halaman Log), **auto-ban scanner** di kernel. Di-drop sebelum conntrack. |
 | **VPN** | WireGuard untuk HP/laptop dan site-to-site; tambah peer dari web dengan **QR code**; zona `vpn` sendiri; peer baru tanpa memutus tunnel lain. |
 | **IDS / IPS** | Suricata 7 + ET Open; mode pasif (alert) atau inline NFQUEUE **fail-open**; update rule otomatis & reload live; matikan signature / blokir sumber dari tabel alert. |
-| **Instalasi** | ISO installer (Debian 13 netboot + preseed) yang menanyakan IP manajemen, akses dan password langkah demi langkah; boot pertama langsung aktif. |
+| **Instalasi** | ISO online (±70 MB) dan **offline** (±850 MB, tanpa internet, dengan firmware untuk bare metal); installer memilih NIC & disk, menanyakan IP manajemen, akses dan password langkah demi langkah; boot pertama langsung aktif. |
 | **Keamanan panel** | HTTPS (sertifikat self-signed otomatis), password PBKDF2, CSRF, lockout login, CSP ketat, secret (kunci WireGuard) di luar `config.yaml`. |
 
 ## Konsep dasar
@@ -92,42 +94,56 @@ Kebijakan default:
 
 ### Dari ISO installer (disarankan)
 
-`fwos-<versi>-installer-amd64.iso` adalah installer Debian 13 (netboot) yang sudah berisi fwos. Ukurannya ±70 MB; paket diunduh dari `deb.debian.org`, jadi **VM butuh internet selama instalasi**.
+Ada dua ISO dengan alur instalasi yang sama:
 
-1. Proxmox: upload ISO ke storage, buat VM (BIOS SeaBIOS atau OVMF/UEFI, disk ≥ 8 GB, RAM ≥ 1 GB; ≥ 2 GB bila IDS akan dipakai, NIC VirtIO).
-   Tempelkan NIC pertama ke bridge tempat fwos akan dikelola; dari IP itu VM juga harus bisa ke internet.
+| ISO | Ukuran | Internet saat instalasi | Isi |
+|---|---|---|---|
+| `fwos-<versi>-offline-amd64.iso` | ±850 MB | **tidak perlu** | Debian 13 netinst + semua paket fwos (Suricata, WireGuard, …) + firmware NIC/RAID. Cocok untuk bare metal. |
+| `fwos-<versi>-installer-amd64.iso` | ±70 MB | perlu (`deb.debian.org`) | Debian 13 netboot; paket diunduh saat instalasi. |
+
+Setelah terpasang, keduanya identik. Internet tetap dibutuhkan nanti untuk `apt upgrade`, blocklist dan rule IDS, tetapi firewall berjalan normal tanpanya.
+
+1. Siapkan mesin:
+   - **VM Proxmox:** BIOS SeaBIOS atau OVMF/UEFI, disk ≥ 8 GB, RAM ≥ 1 GB (≥ 2 GB bila IDS dipakai), NIC VirtIO.
+   - **Bare metal:** tulis ISO ke USB (`dd if=fwos-…-offline-amd64.iso of=/dev/sdX bs=4M`, Rufus mode DD, atau virtual media IPMI/iDRAC/iLO). Boot dari USB (BIOS atau UEFI, matikan Secure Boot bila gagal boot).
+   - Hubungkan kabel ke port yang akan menjadi **port manajemen**. Untuk ISO online, dari IP itu mesin juga harus bisa ke internet.
 2. Boot ISO → **Install fwos** (otomatis setelah 10 detik). Semua pertanyaan dijawab langsung di installer, langkah demi langkah:
 
    | # | Layar installer | Contoh isian |
    |---|---|---|
-   | 1 | IP address | `192.168.1.50/24` (IP tetap fwos) |
-   | 2 | Gateway | `192.168.1.1` |
-   | 3 | Name server (DNS) | `192.168.1.1` |
-   | 4 | Password root ×2 | untuk console dan SSH |
-   | 5 | Jaringan yang boleh mengakses SSH & panel web | `192.168.1.0/24` (bawaan: subnet IP tadi) |
-   | 6 | Password admin panel web ×2 | min. 10 karakter |
-   | 7 | Konfirmasi disk yang dihapus | periksa disknya, lalu *Yes* |
+   | 1 | NIC manajemen (hanya bila ada >1 NIC) | `eno1`; NIC lain diatur setelah instalasi |
+   | 2 | IP address | `192.168.1.50/24` (IP tetap fwos) |
+   | 3 | Gateway | `192.168.1.1` |
+   | 4 | Name server (DNS) | `192.168.1.1` |
+   | 5 | Password root ×2 | untuk console dan SSH |
+   | 6 | Jaringan yang boleh mengakses SSH & panel web | `192.168.1.0/24` (bawaan: subnet IP tadi) |
+   | 7 | Password admin panel web ×2 | min. 10 karakter |
+   | 8 | Disk tujuan (hanya bila ada >1 disk) | pilih disk sistem, **bukan** USB installer |
+   | 9 | Konfirmasi disk yang dihapus | periksa disknya, lalu *Yes* |
+   | 10 | Lokasi boot loader (BIOS saja) | disk yang sama dengan langkah 8, mis. `/dev/sda` |
 
-   Setelah itu paket diunduh dan dipasang tanpa pertanyaan lagi. Entri menu *Install fwos, IP dari DHCP* memakai IP dari DHCP sebagai IP tetap (reservasikan di server DHCP).
-3. VM reboot dan fwos langsung aktif, tanpa wizard. Layar login console menampilkan:
+   Setelah itu paket dipasang tanpa pertanyaan lagi. Entri menu *Install fwos, IP dari DHCP* melewati langkah 2–4 dan memakai IP dari DHCP sebagai IP tetap (reservasikan di server DHCP).
+3. Mesin reboot dan fwos langsung aktif, tanpa wizard. Layar login console menampilkan:
    ```
    Panel web : https://192.168.1.50:8443
    SSH       : ssh root@192.168.1.50
    ```
-4. Lanjutkan di panel web → **Jaringan**: tambah interface upstream/downstream (mis. `ens19` + VLAN ke MikroTik) dan route, lalu **Rule**, **VPN**, **IDS**. Atau lewat CLI: `ssh root@<ip>`, edit `/etc/fwos/config.yaml`, `fwctl apply`.
+4. Lanjutkan di panel web → **Jaringan**: tambah NIC lain sebagai interface upstream/downstream (mis. `ens19` + VLAN ke MikroTik, atau `eno2`, `enp3s0f0` di server) dan route, lalu **Rule**, **VPN**, **IDS**. Atau lewat CLI: `ssh root@<ip>`, edit `/etc/fwos/config.yaml`, `fwctl apply`.
 
 Hasil instalasi: satu interface `mgmt` (zona `mgmt`) dengan IP dari installer, blocklist Spamhaus + auto-ban aktif, VPN dan IDS nonaktif. SSH root dengan password diizinkan, tetapi hanya dari jaringan yang boleh mengakses.
 
-Cadangan: bila langkah 5–6 dilewati (tombol *Go Back*), setelah reboot muncul **wizard console** yang menanyakan hal yang sama (IP manajemen, akses, password admin). Wizard juga bisa dijalankan manual selama belum ada konfigurasi aktif: login root lalu `fwctl setup`.
+Cadangan: bila langkah 6–7 dilewati (tombol *Go Back*), setelah reboot muncul **wizard console** yang menanyakan hal yang sama (IP manajemen, akses, password admin). Wizard juga bisa dijalankan manual selama belum ada konfigurasi aktif: login root lalu `fwctl setup`.
 
 Membangun ISO sendiri (butuh Docker; memakai container `debian:trixie`):
 
 ```sh
-make iso                    # hasil: dist/fwos-<versi>-installer-amd64.iso + .sha256
-make iso MINI=mini.iso      # pakai mini.iso yang sudah diunduh
+make iso                              # online:  dist/fwos-<versi>-installer-amd64.iso + .sha256
+make iso MINI=mini.iso                #          pakai mini.iso yang sudah diunduh
+make iso-offline                      # offline: dist/fwos-<versi>-offline-amd64.iso + .sha256
+make iso-offline NETINST=netinst.iso  #          pakai netinst yang sudah diunduh
 ```
 
-`mini.iso` selalu dicek terhadap `SHA256SUMS` resmi Debian sebelum di-remaster.
+ISO dasar Debian selalu dicek terhadap `SHA256SUMS` resmi sebelum di-remaster. Untuk ISO offline, `image/iso/fetch-debs.sh` mengunduh paket dari `image/iso/packages.txt` beserta seluruh dependensinya (versi rilis titik Debian 13, sama dengan base netinst) menjadi repo di `/fwos-repo` pada disc.
 
 ### Manual di Debian 13 yang sudah terpasang
 

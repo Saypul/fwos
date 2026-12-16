@@ -1,13 +1,14 @@
 # Panduan uji fwos di VM
 
-Urutan uji untuk ISO dari halaman Releases. Bagian yang **belum pernah dijalankan di Debian 13 sungguhan** ditandai ⚠️ — di situlah masalah paling mungkin muncul; tolong catat hasilnya dengan teliti.
+Urutan uji untuk ISO dari halaman Releases (`-offline-` atau `-installer-`; alurnya sama). Bagian yang **belum pernah dijalankan di Debian 13 sungguhan** ditandai ⚠️ — di situlah masalah paling mungkin muncul; tolong catat hasilnya dengan teliti.
 
 Jika ada yang gagal, kirim: langkah ke berapa, foto/salinan layar, dan output perintah diagnosa di bagian akhir.
 
 ## 0. Persiapan VM (Proxmox)
 
 - 2 vCPU, RAM 2 GB (cukup 1 GB bila IDS tidak diuji), disk 8 GB, BIOS default (SeaBIOS). Uji juga UEFI (OVMF) bila sempat.
-- `net0` VirtIO, tempel ke bridge tempat fwos dikelola; dari IP fwos harus ada akses internet.
+- `net0` VirtIO, tempel ke bridge tempat fwos dikelola. ISO online: dari IP fwos harus ada akses internet. ISO offline: uji juga dengan internet diputus (mis. gateway palsu).
+- Untuk menguji pilihan NIC & disk seperti di bare metal: tambah `net1` dan disk kedua **sebelum** instalasi.
 - Untuk uji fungsi firewall (langkah 4 dst.) siapkan `net1` VirtIO dan satu VM klien kecil di belakangnya.
 
 ## 1. Instalasi dari ISO ⚠️
@@ -17,14 +18,21 @@ Jika ada yang gagal, kirim: langkah ke berapa, foto/salinan layar, dan output pe
 | 1.1 | Boot ISO (BIOS) | Menu "Debian GNU/Linux installer", entri **Install fwos** terpilih, jalan sendiri setelah 10 detik |
 | 1.2 | Boot ISO (UEFI) | Menu GRUB dengan 4 entri fwos, default *Install fwos* setelah 10 detik |
 | 1.3 | Instalasi berjalan | Bahasa, keyboard, zona waktu, mirror **tidak** ditanyakan |
-| 1.4 | ⚠️ Jaringan | Ditanya **IP address**, gateway, name server (bila ada >1 NIC mungkin juga NIC). Isi IP tetap fwos, mis. `192.168.1.50/24` |
-| 1.5 | ⚠️ Password root | **Ditanyakan** (dua kali) |
-| 1.6 | ⚠️ Akses manajemen | Layar "Jaringan yang boleh mengakses SSH dan panel web fwos" muncul, terisi subnet IP tadi. Isian `bogus` → pesan "Isian tidak valid", ditanya ulang |
-| 1.7 | ⚠️ Password panel | Ditanya dua kali; < 10 karakter atau beda → pesan error, ditanya ulang |
-| 1.8 | ⚠️ Disk | Layar konfirmasi "Write the changes to disks?" **muncul** dan menyebut disk yang benar |
-| 1.9 | Selesai | Reboot otomatis ke sistem terpasang (lepas ISO bila boot ke installer lagi) |
+| 1.4 | ⚠️ Pilih NIC | Hanya bila >1 NIC: daftar NIC muncul, pilih NIC manajemen |
+| 1.5 | ⚠️ Jaringan | Ditanya **IP address**, gateway, name server. Isi IP tetap fwos, mis. `192.168.1.50/24` |
+| 1.6 | ⚠️ Password root | **Ditanyakan** (dua kali) |
+| 1.7 | ⚠️ Akses manajemen | Layar "Jaringan yang boleh mengakses SSH dan panel web fwos" muncul, terisi subnet IP tadi. Isian `bogus` → pesan "Isian tidak valid", ditanya ulang |
+| 1.8 | ⚠️ Password panel | Ditanya dua kali; < 10 karakter atau beda → pesan error, ditanya ulang |
+| 1.9 | ⚠️ Pilih disk | Hanya bila >1 disk: daftar disk muncul |
+| 1.10 | ⚠️ Disk | Layar konfirmasi "Write the changes to disks?" **muncul** dan menyebut disk yang benar |
+| 1.11 | ⚠️ Boot loader (BIOS) | Ditanya lokasi GRUB; pilih disk dari 1.9 (UEFI: tidak ditanya) |
+| 1.12 | ⚠️ ISO offline | Tidak ada pesan gagal unduh / mirror; paket fwos terpasang dari disc |
+| 1.13 | ⚠️ Pertanyaan lain | Catat **setiap** layar yang muncul selain di atas (mode priority=high bisa memunculkan pertanyaan tak terduga) |
+| 1.14 | Selesai | Reboot otomatis ke sistem terpasang (lepas ISO bila boot ke installer lagi) |
 
-Entri *Install fwos, IP dari DHCP*: langkah 1.4 dilewati, IP dari DHCP dipakai.
+Entri *Install fwos, IP dari DHCP*: langkah 1.5 dilewati, IP dari DHCP dipakai.
+
+Setelah ISO offline terpasang: `apt-cache policy suricata` dan `cat /etc/apt/sources.list.d/debian.sources` → sumber online `deb.debian.org` sudah terisi untuk update nanti.
 
 ## 2. Boot pertama ⚠️
 

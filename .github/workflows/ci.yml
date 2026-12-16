@@ -19,7 +19,8 @@ jobs:
           go-version-file: go.mod
       - run: make test
 
-  # A tag builds the release from source: binary tarball + installer ISO.
+  # A tag builds the release from source: binary tarball + online and
+  # offline installer ISOs.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: test
@@ -37,7 +38,10 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           make dist VERSION="$VERSION"
-          image/iso/build-iso.sh "$VERSION"
+          image/iso/build-iso.sh "$VERSION" online
+          # The offline ISO's package repo needs Debian 13's apt.
+          docker run --rm -v "$PWD:/src" -w /src debian:trixie image/iso/build-iso.sh "$VERSION" offline
+          sudo chown -R "$(id -u):$(id -g)" dist
           sha256sum "fwos-$VERSION.tar.gz" > "fwos-$VERSION.tar.gz.sha256"
       - name: Publish
         env:

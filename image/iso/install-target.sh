@@ -4,6 +4,35 @@
 set -eu
 SRC=/tmp/fwos
 
+# Offline ISO: fwos's packages come from the flat repo on the disc, using
+# only that source so nothing tries the network.
+if [ -d "$SRC/repo" ]; then
+	echo "deb [trusted=yes] file:$SRC/repo ./" > "$SRC/local.list"
+	mkdir -p "$SRC/parts"
+	set -- -o Dir::Etc::SourceList="$SRC/local.list" -o Dir::Etc::SourceParts="$SRC/parts"
+	apt-get "$@" update
+	# shellcheck disable=SC2046
+	DEBIAN_FRONTEND=noninteractive apt-get "$@" install -y --no-install-recommends $(cat "$SRC/packages.txt")
+	set --
+	# Online sources for later 'apt update && apt upgrade'.
+	sed -i 's/^deb cdrom:/# deb cdrom:/' /etc/apt/sources.list 2>/dev/null || true
+	if ! grep -rqs '^[^#]*http' /etc/apt/sources.list /etc/apt/sources.list.d/; then
+		cat > /etc/apt/sources.list.d/debian.sources <<'SOURCES'
+Types: deb
+URIs: http://deb.debian.org/debian
+Suites: trixie trixie-updates
+Components: main non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: http://security.debian.org/debian-security
+Suites: trixie-security
+Components: main non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+SOURCES
+	fi
+fi
+
 install -m 0755 "$SRC/fwctl" /usr/local/bin/fwctl
 install -d -m 0700 /etc/fwos
 install -m 0644 "$SRC"/deploy/*.service /etc/systemd/system/
