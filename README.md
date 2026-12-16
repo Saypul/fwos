@@ -37,6 +37,7 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **VPN** | WireGuard untuk HP/laptop dan site-to-site; tambah peer dari web dengan **QR code**; zona `vpn` sendiri; peer baru tanpa memutus tunnel lain. |
 | **IDS / IPS** | Suricata 7 + ET Open; mode pasif (alert) atau inline NFQUEUE **fail-open**; update rule otomatis & reload live; matikan signature / blokir sumber dari tabel alert. |
 | **Instalasi** | ISO online (±70 MB) dan **offline** (±850 MB, tanpa internet, dengan firmware untuk bare metal); installer memilih NIC & disk, menanyakan IP manajemen, akses dan password langkah demi langkah; boot pertama langsung aktif. |
+| **Update** | `fwctl update`: pasang rilis GitHub terbaru di tempat (checksum diverifikasi), tanpa install ulang dan tanpa menyentuh config. |
 | **Keamanan panel** | HTTPS (sertifikat self-signed otomatis), password PBKDF2, CSRF, lockout login, CSP ketat, secret (kunci WireGuard) di luar `config.yaml`. |
 
 ## Konsep dasar
@@ -286,7 +287,39 @@ fwctl confirm               pertahankan apply terakhir
 fwctl rollback              kembali ke konfigurasi terakhir yang dikonfirmasi
 fwctl status                status pending
 fwctl passwd                set password admin web UI
+fwctl version               versi terpasang
+fwctl update [-check]       perbarui ke rilis GitHub terbaru tanpa install ulang
 ```
+
+## Update tanpa install ulang
+
+`fwctl update` mengambil rilis terbaru dari GitHub, mencocokkan checksum `.sha256`, lalu mengganti `fwctl`, unit systemd dan README, kemudian me-restart panel web. Yang **tidak** disentuh: `/etc/fwos` (config, password, kunci WireGuard, sertifikat), ruleset yang sedang aktif, dan paket Debian.
+
+Karena repo ini privat, buat dulu token read-only di GitHub: *Settings → Developer settings → Fine-grained tokens → Generate*, Repository access: hanya `Saypul/fwos`, Permissions: **Contents: Read-only**. Lalu di fwos:
+
+```sh
+fwctl update -set-token     # tempel token (tidak tampil), disimpan di /etc/fwos/github-token (0600)
+fwctl update -check         # lihat versi terpasang vs tersedia
+fwctl update                # pasang rilis terbaru
+fwctl update -tag v0.11.0   # pasang versi tertentu (juga untuk turun versi)
+```
+
+Perubahan ruleset dari versi baru berlaku setelah apply berikutnya (panel: **Terapkan**, atau `fwctl apply`). Update paket Debian tetap lewat `apt update && apt upgrade`.
+
+**Dari versi ≤ 0.10.1** (belum punya `fwctl update`), cukup sekali secara manual:
+
+1. Di PC, unduh `fwos-<versi>.tar.gz` dari halaman Releases (login GitHub).
+2. Salin dan pasang:
+   ```sh
+   scp fwos-<versi>.tar.gz root@<ip-fwos>:/tmp/
+   ssh root@<ip-fwos>
+   cd /tmp && tar xzf fwos-<versi>.tar.gz
+   install -m 0755 bin/fwctl /usr/local/bin/fwctl
+   install -m 0644 deploy/*.service /etc/systemd/system/
+   systemctl daemon-reload && systemctl restart fwos-web
+   fwctl version
+   ```
+3. Selanjutnya cukup `fwctl update`.
 
 ## Format rule
 

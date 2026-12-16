@@ -7,6 +7,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -21,8 +22,15 @@ import (
 	"fwos/internal/netinfo"
 	"fwos/internal/render"
 	"fwos/internal/setup"
+	"fwos/internal/update"
 	"fwos/internal/web"
 )
+
+// version is set at build time (-ldflags "-X main.version=0.10.1").
+var version = "dev"
+
+// updateRepo is where 'fwctl update' looks for releases.
+const updateRepo = "Saypul/fwos"
 
 const usage = `fwctl - fwos firewall control
 
@@ -42,6 +50,10 @@ const usage = `fwctl - fwos firewall control
   fwctl blocklist add <ip/cidr> [-for 24h] [-comment text]
   fwctl blocklist del <ip/cidr>   remove a manual block
   fwctl blocklist unban <ip>      lift an auto-ban
+  fwctl version                   print the installed version
+  fwctl update [-check] [-tag v0.11.0] [-force]
+                                  install the latest (or given) GitHub release in place
+  fwctl update -set-token         store the GitHub token used to read a private repository
   fwctl boot-check                revert an apply left unconfirmed by a reboot (run by systemd)
 `
 
@@ -58,6 +70,10 @@ func main() {
 	cfgPath := fs.String("c", a.CandidatePath(), "config file")
 	outDir := fs.String("o", "", "output directory (render)")
 	confirm := fs.Int("confirm", 120, "seconds before automatic rollback (apply)")
+	check := fs.Bool("check", false, "only show whether an update is available (update)")
+	tag := fs.String("tag", "", "release to install, e.g. v0.11.0 (update; default: latest)")
+	force := fs.Bool("force", false, "reinstall even if the release is not newer (update)")
+	setToken := fs.Bool("set-token", false, "store a GitHub token in /etc/fwos/github-token (update)")
 	allow := fs.String("allow", "", "networks allowed to reach SSH and the web UI (init; default: the management subnet)")
 	fs.Parse(args)
 
@@ -111,6 +127,10 @@ func main() {
 			NICs: netinfo.Physical(), Detected: setup.LoadDetected(filepath.Join(a.StateDir(), "installer-net")), Applier: a})
 	case "init":
 		err = initCmd(a, *allow)
+	case "version":
+		fmt.Println(version)
+	case "update":
+		err = updateCmd(a, *check, *force, *setToken, *tag)
 	case "netcheck":
 		err = netcheck(fs.Args())
 	case "serve":
@@ -155,6 +175,65 @@ func initCmd(a *apply.Applier, allow string) error {
 		return err
 	}
 	fmt.Printf("config written: %s on %s, SSH & web from %s\n", d.Addr, d.Dev, strings.Join(ans.MgmtAllow, ", "))
+	return nil
+}
+
+func updateCmd(a *apply.Applier, check, force, setToken bool, tag string) error {
+	tokenFile := filepath.Join(a.StateDir(), "github-token")
+	if setToken {
+		tok, err := readSecret("GitHub token (read-only access to " + updateRepo + "): ")
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(tokenFile, []byte(strings.TrimSpace(tok)+"\n"), 0o600); err != nil {
+			return err
+		}
+		fmt.Println("token saved to", tokenFile)
+		return nil
+	}
+	token := os.Getenv("FWOS_GITHUB_TOKEN")
+	if b, err := os.ReadFile(tokenFile); err == nil && token == "" {
+		token = strings.TrimSpace(string(b))
+	}
+	u := &update.Updater{Repo: updateRepo, Token: token, API: "https://api.github.com", Client: &http.Client{Timeout: 5 * time.Minute}}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	r, err := u.Release(ctx, tag)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("installed: %s   available: %s\n", version, r.Version())
+	if tag == "" && !force && !update.Newer(r.Version(), version) {
+		fmt.Println("already up to date")
+		return nil
+	}
+	if check {
+		return nil
+	}
+	data, err := u.Tarball(ctx, r)
+	if err != nil {
+		return err
+	}
+	root := a.Root
+	if root == "" {
+		root = "/"
+	}
+	files, err := update.Install(data, root)
+	for _, f := range files {
+		fmt.Println("  updated", f)
+	}
+	if err != nil {
+		return err
+	}
+	if err := a.Run("systemctl", "daemon-reload"); err != nil {
+		return err
+	}
+	// The firewall keeps its active ruleset; only the panel runs the old
+	// binary until restarted.
+	if err := a.Run("systemctl", "try-restart", "fwos-web.service"); err != nil {
+		return err
+	}
+	fmt.Printf("fwos %s installed. Ruleset changes of the new version take effect on the next apply (panel: Terapkan, or 'fwctl apply').\n", r.Version())
 	return nil
 }
 
