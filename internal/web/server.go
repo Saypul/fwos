@@ -100,8 +100,12 @@ func (s *Server) ListenAndServe() error {
 		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	log.Printf("fwos web UI on https://0.0.0.0%s", srv.Addr)
-	return srv.ListenAndServeTLS("", "")
+	ln, err := listenAutoTLS(srv.Addr, srv.TLSConfig)
+	if err != nil {
+		return err
+	}
+	log.Printf("fwos web UI on https://0.0.0.0%s (http:// redirects)", srv.Addr)
+	return srv.Serve(ln)
 }
 
 func (s *Server) Handler() http.Handler {

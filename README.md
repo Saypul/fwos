@@ -166,7 +166,7 @@ systemctl disable networking && mv /etc/network/interfaces /etc/network/interfac
 reboot
 ```
 
-Web UI: `https://<ip-fwos>:8443` (sertifikat self-signed dibuat otomatis).
+Web UI: `https://<ip-fwos>:8443` (sertifikat self-signed dibuat otomatis). Membuka `http://` ke port yang sama otomatis dialihkan ke `https://`, termasuk lewat port NAT.
 
 ## Jaringan (interface & route)
 
