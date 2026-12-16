@@ -326,7 +326,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	uptime := ""
 	if b, err := os.ReadFile("/proc/uptime"); err == nil {
 		if f, err := strconv.ParseFloat(strings.Fields(string(b))[0], 64); err == nil {
-			uptime = (time.Duration(f) * time.Second).Round(time.Minute).String()
+			uptime = humanUptime(time.Duration(f) * time.Second)
 		}
 	}
 	s.render(w, r, "dashboard", c, map[string]any{
@@ -535,4 +535,16 @@ func (s *Server) discardPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirect(w, r, "/apply", "msg", "Perubahan kandidat dibuang.")
+}
+
+// humanUptime renders 968h32m as "40 hari 8 jam".
+func humanUptime(d time.Duration) string {
+	days, hours, mins := int(d.Hours())/24, int(d.Hours())%24, int(d.Minutes())%60
+	switch {
+	case days > 0:
+		return fmt.Sprintf("%d hari %d jam", days, hours)
+	case hours > 0:
+		return fmt.Sprintf("%d jam %d menit", hours, mins)
+	}
+	return fmt.Sprintf("%d menit", mins)
 }

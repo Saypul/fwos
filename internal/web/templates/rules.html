@@ -10,7 +10,7 @@
 <tr class="{{if $r.Disabled}}off{{end}}">
   <td>{{inc $i}}</td>
   <td>{{$r.Chain}}</td>
-  <td>{{or $r.From "*"}}{{if eq $r.Chain "forward"}} → {{or $r.To "*"}}{{else}} → <i>firewall</i>{{end}}</td>
+  <td class="nowrap">{{or $r.From "*"}}{{if eq $r.Chain "forward"}} → {{or $r.To "*"}}{{else}} → <i>firewall</i>{{end}}</td>
   <td>{{if $r.Src}}{{join $r.Src ", "}}{{else}}<span class="muted">any</span>{{end}}</td>
   <td>{{if $r.Dst}}{{join $r.Dst ", "}}{{else}}<span class="muted">any</span>{{end}}</td>
   <td>{{$r.Proto}}{{if $r.Ports}} / {{join $r.Ports ","}}{{end}}</td>

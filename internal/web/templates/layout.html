@@ -8,39 +8,47 @@
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/app.js" defer></script>
 </head>
-<body>
+<body{{if .CSRF}} class="app"{{end}}>
 {{if .CSRF}}
-<header class="top">
-  <div class="brand"><span class="dot"></span>fwos <small>{{.Hostname}}</small></div>
+<aside class="side">
+  <div class="brand"><span class="logo">fw</span><div>fwos<small>{{.Hostname}}</small></div></div>
   <nav>
+    <span class="group">Status</span>
     <a href="/" {{if eq .Page "dashboard"}}class="on"{{end}}>Dashboard</a>
-    <a href="/network" {{if eq .Page "network"}}class="on"{{end}}>Jaringan</a>
-    <a href="/rules" {{if eq .Page "rules"}}class="on"{{end}}>Rules</a>
-    <a href="/objects" {{if eq .Page "objects"}}class="on"{{end}}>Objek</a>
     <a href="/traffic" {{if eq .Page "traffic"}}class="on"{{end}}>Trafik</a>
     <a href="/logs" {{if eq .Page "logs"}}class="on"{{end}}>Log</a>
+    <span class="group">Jaringan</span>
+    <a href="/network" {{if eq .Page "network"}}class="on"{{end}}>Interface &amp; routing</a>
+    <a href="/rules" {{if eq .Page "rules"}}class="on"{{end}}>Rules</a>
+    <a href="/objects" {{if eq .Page "objects"}}class="on"{{end}}>Objek</a>
+    <span class="group">Keamanan</span>
     <a href="/blocklist" {{if eq .Page "blocklist"}}class="on"{{end}}>Blocklist</a>
-    <a href="/ids" {{if eq .Page "ids"}}class="on"{{end}}>IDS</a>
+    <a href="/ids" {{if eq .Page "ids"}}class="on"{{end}}>IDS / IPS</a>
     <a href="/wireguard" {{if or (eq .Page "wireguard") (eq .Page "wg_peer")}}class="on"{{end}}>VPN</a>
+    <span class="group">Sistem</span>
     <a href="/config" {{if eq .Page "config"}}class="on"{{end}}>Konfigurasi</a>
-    <a href="/apply" {{if eq .Page "apply"}}class="on"{{end}}>Terapkan{{if .Dirty}} <span class="badge">•</span>{{end}}</a>
   </nav>
-  <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ghost">Keluar</button></form>
-</header>
-{{if .Pending}}
+  <div class="side-foot">
+    <a href="/apply" class="btn apply{{if eq .Page "apply"}} on{{end}}">Terapkan{{if .Dirty}} <span class="badge">baru</span>{{end}}</a>
+    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ghost">Keluar</button></form>
+  </div>
+</aside>
+{{end}}
+<div class="body">
+{{if not .CSRF}}{{else if .Pending}}
 <div class="banner warn">
   <span>Menunggu konfirmasi. Rollback otomatis dalam <b data-countdown="{{until .Deadline}}">{{until .Deadline}}</b> detik.</span>
-  <form method="post" action="/confirm"><input type="hidden" name="csrf" value="{{.CSRF}}"><button>Konfirmasi</button></form>
+  <form method="post" action="/confirm"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="go">Konfirmasi</button></form>
   <form method="post" action="/rollback"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ghost">Rollback sekarang</button></form>
 </div>
 {{else if .Dirty}}
-<div class="banner info"><span>Ada perubahan kandidat yang belum diterapkan.</span><a href="/apply">Tinjau &amp; terapkan →</a></div>
-{{end}}
+<div class="banner info"><span>Ada perubahan yang belum diterapkan.</span><a class="btn go" href="/apply">Tinjau &amp; terapkan</a></div>
 {{end}}
 <main>
 {{if .Msg}}<p class="flash ok">{{.Msg}}</p>{{end}}
 {{if .Err}}<pre class="flash err">{{.Err}}</pre>{{end}}
 {{template "content" .}}
 </main>
+</div>
 </body>
 </html>

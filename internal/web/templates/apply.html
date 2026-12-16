@@ -10,7 +10,7 @@
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <label class="inline">Rollback otomatis jika tidak dikonfirmasi dalam
       <select name="confirm"><option value="60">60 detik</option><option value="120" selected>2 menit</option><option value="300">5 menit</option></select></label>
-    <button>Terapkan</button>
+    <button class="go">Terapkan</button>
   </form>
   <form method="post" action="/discard" data-confirm="Buang semua perubahan kandidat?">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ghost danger">Buang perubahan</button>

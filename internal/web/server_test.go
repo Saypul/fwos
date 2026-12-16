@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"fwos/internal/apply"
 	"fwos/internal/config"
@@ -137,5 +138,15 @@ func TestInvalidEditRejected(t *testing.T) {
 	}
 	if c, _ := config.Load(a.CandidatePath()); c.Object("admin") == nil || len(c.Interfaces) == 0 {
 		t.Fatal("candidate changed despite rejected edits")
+	}
+}
+
+func TestHumanUptime(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		968*time.Hour + 32*time.Minute: "40 hari 8 jam", 3*time.Hour + 5*time.Minute: "3 jam 5 menit", 42 * time.Second: "0 menit",
+	} {
+		if got := humanUptime(d); got != want {
+			t.Errorf("%v = %q, want %q", d, got, want)
+		}
 	}
 }
