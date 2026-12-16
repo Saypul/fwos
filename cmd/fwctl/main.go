@@ -104,7 +104,7 @@ func main() {
 		err = blocklistCmd(a, bl, fs.Args())
 	case "setup":
 		err = setup.Run(setup.Env{In: stdin, Out: os.Stdout, Secret: readSecret, Hash: web.HashPassword,
-			NICs: netinfo.Physical(), Applier: a})
+			NICs: netinfo.Physical(), Detected: setup.LoadDetected(filepath.Join(a.StateDir(), "installer-net")), Applier: a})
 	case "serve":
 		var s *web.Server
 		if s, err = web.New(a); err == nil {

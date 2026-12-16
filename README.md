@@ -18,7 +18,8 @@ ISP ── VyOS (IP statis, NAT)
 
 1. Unduh `fwos-<versi>-installer-amd64.iso` dari halaman **Releases** repo ini (cek dengan file `.sha256`).
 2. Boot di VM Proxmox → *Install fwos* → isi password root dan konfirmasi disk.
-3. Setelah reboot, jawab **wizard setup** di console → buka panel `https://<ip-fwos>:8443`.
+3. Setelah reboot, wizard di console menanyakan **satu IP manajemen** (bawaannya IP yang dipakai installer; cukup tekan Enter) dan password admin.
+4. Buka panel `https://<ip-fwos>:8443` atau `ssh root@<ip-fwos>`. Interface lain, zona, rule, VPN dan IDS diatur dari panel, seperti setup awal FortiGate.
 
 Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[docs/TESTING.md](docs/TESTING.md)**.
 
@@ -99,11 +100,27 @@ Kebijakan default:
 3. Installer hanya menanyakan dua hal:
    - **password root**;
    - **konfirmasi disk yang akan dihapus.** Periksa disk yang tertera sebelum memilih *Yes*.
-4. Setelah reboot, **wizard setup** muncul di console (tty1). Pindahkan NIC VM ke bridge akhirnya (`vmbr1` ke VyOS, `vmbr0` + VLAN ke MikroTik), lalu jawab:
-   NIC upstream & IP, gateway VyOS, NIC downstream & IP, gateway MikroTik, jaringan klien, jaringan yang boleh membuka panel, DNS, dan password admin web.
-5. Wizard menerapkan konfigurasi dan menampilkan alamat panel, mis. `https://10.255.1.1:8443`.
+4. Setelah reboot, **wizard setup** muncul di console (tty1). Wizard hanya mengatur **alamat manajemen** fwos, seperti port mgmt di FortiGate:
 
-Wizard bisa dijalankan ulang selama belum ada konfigurasi aktif: login root lalu `fwctl setup`. Hasil wizard: blocklist Spamhaus + auto-ban aktif, VPN dan IDS nonaktif (aktifkan dari web UI).
+   | Pertanyaan | Bawaan (tekan Enter) |
+   |---|---|
+   | NIC manajemen | NIC yang dipakai installer |
+   | IP fwos (CIDR) | IP yang dipakai installer, mis. `192.168.1.50/24` |
+   | Gateway | gateway installer (`-` = tanpa gateway) |
+   | DNS | DNS installer |
+   | Boleh akses SSH & panel dari | subnet IP tadi (`0.0.0.0/0` = dari mana saja) |
+   | Password admin web | — (min. 10 karakter) |
+
+   IP dari installer menjadi IP tetap (statis). Jika asalnya dari DHCP, reservasikan di server DHCP.
+5. Wizard menerapkan konfigurasi lalu menampilkan:
+   ```
+   Panel web : https://192.168.1.50:8443   (login: password admin)
+   SSH       : ssh root@192.168.1.50   (password root dari installer)
+   ```
+   Alamat yang sama juga tampil di layar login console.
+6. Lanjutkan di panel web → **Jaringan**: tambah interface upstream/downstream (mis. `ens19` + VLAN ke MikroTik) dan route, lalu **Rule**, **VPN**, **IDS**.
+
+Wizard bisa dijalankan ulang selama belum ada konfigurasi aktif: login root lalu `fwctl setup`. Hasil wizard: satu interface `mgmt` (zona `mgmt`), blocklist Spamhaus + auto-ban aktif, VPN dan IDS nonaktif. SSH root dengan password diizinkan, tetapi hanya dari jaringan "boleh akses".
 
 Membangun ISO sendiri (butuh Docker; memakai container `debian:trixie`):
 

@@ -17,6 +17,26 @@ for unit in nftables.service suricata.service; do
 	systemctl mask "$unit"
 done
 
+# Remember the address the installer used (in-target shares the
+# installer's network namespace) so the wizard can offer it as the
+# firewall's management IP.
+dev=$(ip -4 route show default 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1)
+[ -n "$dev" ] || dev=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $2; exit}')
+if [ -n "$dev" ]; then
+	{
+		echo "DEV=$dev"
+		echo "MAC=$(cat "/sys/class/net/$dev/address" 2>/dev/null)"
+		echo "ADDR=$(ip -4 -o addr show dev "$dev" scope global | awk '{print $4; exit}')"
+		echo "GATEWAY=$(ip -4 route show default dev "$dev" | awk '{print $3; exit}')"
+		echo "DNS=$(awk '/^nameserver/{printf "%s ", $2}' /etc/resolv.conf 2>/dev/null)"
+	} > /etc/fwos/installer-net
+fi
+
+# Root logs in over SSH with the installer password, like a FortiGate's
+# admin account; the firewall only lets management.allow reach port 22.
+install -d /etc/ssh/sshd_config.d
+printf 'PermitRootLogin yes\n' > /etc/ssh/sshd_config.d/fwos.conf
+
 # Networking moves from the installer's ifupdown/DHCP setup to
 # systemd-networkd, configured by the first-boot wizard.
 systemctl disable networking.service 2>/dev/null || true
@@ -36,9 +56,10 @@ sed -i -e 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=3/' \
 update-grub
 
 cat > /etc/issue <<'ISSUE'
-fwos \n (\l)
+fwos \n (\l)   IP: \4
 
+Panel web : https://\4:8443
+SSH       : ssh root@\4
 Belum dikonfigurasi? Login sebagai root lalu jalankan: fwctl setup
-Panel web: https://<ip-firewall>:8443
 
 ISSUE

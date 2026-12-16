@@ -19,30 +19,27 @@ import (
 	"fwos/internal/render"
 )
 
-// Answers is everything the wizard asks.
+// Answers is everything the wizard asks: one management interface, the
+// way a FortiGate's console setup only sets the mgmt port. Everything
+// else (more interfaces, zones, rules, VPN, IDS) is done afterwards in
+// the web UI or with fwctl.
 type Answers struct {
-	UpDev, UpAddr, Gateway     string // towards VyOS (zone core)
-	DownDev, DownAddr, DownGW  string // towards MikroTik (zone dist), optional
-	ClientNets, MgmtAllow, DNS []string
+	Dev, Addr, Gateway string
+	MgmtAllow, DNS     []string
 }
 
 // Build turns the answers into a complete config with fwos defaults:
-// bogon filter, clients may reach the internet, Spamhaus blocklist with
-// auto-ban, WireGuard and IDS off.
+// Spamhaus blocklist with auto-ban, WireGuard and IDS off.
 func Build(a Answers) (*config.Config, error) {
 	c := &config.Config{
 		System:     config.System{Hostname: "fwos", DNS: a.DNS},
 		Management: config.Management{Allow: []string{"admin"}, SSH: true, WebPort: 8443},
-		Interfaces: []config.Interface{{Name: "upstream", Dev: a.UpDev, Zone: "core", Addresses: []string{a.UpAddr}}},
-		Routes:     []config.Route{{To: "0.0.0.0/0", Via: a.Gateway}},
+		Interfaces: []config.Interface{{Name: "mgmt", Dev: a.Dev, Zone: "mgmt", Addresses: []string{a.Addr}}},
 		Objects: []config.Object{
 			{Name: "admin", Addresses: a.MgmtAllow, Comment: "boleh mengakses panel dan SSH"},
-			{Name: "bogons", Addresses: []string{"0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4"}},
 		},
-		Rules: []config.Rule{{ID: "bogon", Chain: config.ChainForward, From: "core", Src: []string{"bogons"}, Proto: "any",
-			Action: "drop", Comment: "buang sumber bogon dari arah core"}},
 		Blocklist: config.Blocklist{
-			Zones: []string{"core"}, Outbound: true, UpdateHours: 6,
+			Zones: []string{"mgmt"}, Outbound: true, UpdateHours: 6,
 			Feeds: []config.Feed{
 				{Name: "spamhaus-drop", URL: "https://www.spamhaus.org/drop/drop_v4.json"},
 				{Name: "spamhaus-drop-v6", URL: "https://www.spamhaus.org/drop/drop_v6.json"},
@@ -52,16 +49,8 @@ func Build(a Answers) (*config.Config, error) {
 		WireGuard: config.WireGuard{Zone: "vpn", ListenPort: 51820},
 		IDS:       config.IDS{Mode: "ids", Threads: 1, UpdateHours: 24},
 	}
-	if a.DownDev != "" {
-		c.Interfaces = append(c.Interfaces, config.Interface{Name: "downstream", Dev: a.DownDev, Zone: "dist", Addresses: []string{a.DownAddr}})
-		if len(a.ClientNets) > 0 {
-			c.Objects = append(c.Objects, config.Object{Name: "clients", Addresses: a.ClientNets, Comment: "jaringan klien di belakang MikroTik"})
-			for _, n := range a.ClientNets {
-				c.Routes = append(c.Routes, config.Route{To: n, Via: a.DownGW})
-			}
-			c.Rules = append(c.Rules, config.Rule{ID: "cliout", Chain: config.ChainForward, From: "dist", To: "core",
-				Src: []string{"clients"}, Proto: "any", Action: "accept", Comment: "klien boleh keluar ke internet"})
-		}
+	if a.Gateway != "" {
+		c.Routes = []config.Route{{To: "0.0.0.0/0", Via: a.Gateway}}
 	}
 	if err := c.Validate(); err != nil {
 		return nil, err
@@ -72,14 +61,57 @@ func Build(a Answers) (*config.Config, error) {
 	return c, nil
 }
 
+// Detected is the network the Debian installer used (saved by
+// install-target.sh), offered as the wizard's defaults so the firewall
+// keeps the address it was installed with.
+type Detected struct {
+	Dev, MAC, Addr, Gateway string
+	DNS                     []string
+}
+
+// LoadDetected reads the KEY=value file written at install time; a
+// missing or broken file yields no defaults.
+func LoadDetected(path string) Detected {
+	var d Detected
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return d
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
+		switch k {
+		case "DEV":
+			d.Dev = v
+		case "MAC":
+			d.MAC = strings.ToLower(v)
+		case "ADDR":
+			if checkCIDRHost(v) == nil {
+				d.Addr = v
+			}
+		case "GATEWAY":
+			if _, err := netip.ParseAddr(v); err == nil {
+				d.Gateway = v
+			}
+		case "DNS":
+			for _, x := range list(v) {
+				if a, err := netip.ParseAddr(x); err == nil && a.Is4() && !a.IsLoopback() {
+					d.DNS = append(d.DNS, x)
+				}
+			}
+		}
+	}
+	return d
+}
+
 // Env is what the wizard talks to; tests swap every part.
 type Env struct {
-	In      *bufio.Reader
-	Out     io.Writer
-	Secret  func(prompt string) (string, error) // reads without echo
-	Hash    func(password string) (string, error)
-	NICs    []netinfo.NIC
-	Applier *apply.Applier
+	In       *bufio.Reader
+	Out      io.Writer
+	Secret   func(prompt string) (string, error) // reads without echo
+	Hash     func(password string) (string, error)
+	NICs     []netinfo.NIC
+	Detected Detected
+	Applier  *apply.Applier
 }
 
 var ErrAborted = errors.New("setup dibatalkan")
@@ -201,7 +233,13 @@ func Run(e Env) error {
 		}
 		e.printf("  %-10s %s  %s\n", n.Dev, n.MAC, state)
 	}
-	e.printf("\nTekan Enter untuk memakai nilai di dalam [kurung].\n\n")
+	e.printf("\nIsi alamat manajemen fwos: IP ini dipakai untuk SSH dan panel web.\n")
+	e.printf("Interface lain, zona, rule, VPN dan IDS diatur nanti lewat panel web.\n")
+	if e.Detected.Addr != "" {
+		e.printf("Installer tadi memakai IP %s; tekan Enter untuk menjadikannya IP tetap fwos.\n", e.Detected.Addr)
+		e.printf("(Jika IP itu dari DHCP, reservasikan di server DHCP agar tidak dipakai perangkat lain.)\n")
+	}
+	e.printf("Tekan Enter untuk memakai nilai di dalam [kurung].\n\n")
 
 	for {
 		ans, err := e.questions()
@@ -245,80 +283,72 @@ func (e Env) questions() (Answers, error) {
 			*dst, err = e.ask(label, def, check)
 		}
 	}
-	defUp, defDown := e.NICs[0].Dev, ""
-	if len(e.NICs) > 1 {
-		defDown = e.NICs[1].Dev
+	d := e.Detected
+	defDev, defAddr := e.NICs[0].Dev, ""
+	// Match by MAC first: NIC names can differ between installer and
+	// installed system.
+	for _, n := range e.NICs {
+		if d.MAC != "" && strings.EqualFold(n.MAC, d.MAC) {
+			defDev, defAddr = n.Dev, d.Addr
+		}
 	}
-	e.printf("-- Upstream: ke VyOS / router core (zona core) --\n")
-	step(&a.UpDev, "NIC upstream", defUp, e.checkDev(false))
-	step(&a.UpAddr, "Alamat firewall di upstream (CIDR)", "10.255.0.2/30", checkCIDRHost)
+	if defAddr == "" && d.MAC == "" && e.checkDev(false)(d.Dev) == nil {
+		defDev, defAddr = d.Dev, d.Addr
+	}
+	step(&a.Dev, "NIC manajemen", defDev, e.checkDev(false))
+	if a.Dev != defDev {
+		defAddr = ""
+	}
+	step(&a.Addr, "IP fwos (CIDR, mis. 192.168.1.10/24)", defAddr, checkCIDRHost)
 	if err != nil {
 		return a, err
 	}
-	up, _ := netip.ParsePrefix(a.UpAddr)
-	defGW := up.Masked().Addr().Next().String()
-	if defGW == up.Addr().String() {
-		defGW = up.Addr().Next().String()
+	p, _ := netip.ParsePrefix(a.Addr)
+	defGW := d.Gateway
+	if gw, e2 := netip.ParseAddr(defGW); e2 != nil || !p.Masked().Contains(gw) || gw == p.Addr() {
+		defGW = p.Masked().Addr().Next().String()
+		if defGW == p.Addr().String() {
+			defGW = p.Addr().Next().String()
+		}
 	}
-	step(&a.Gateway, "Gateway default (alamat VyOS)", defGW, checkIn(a.UpAddr))
-
-	e.printf("\n-- Downstream: ke MikroTik / jaringan klien (zona dist) --\n")
-	step(&a.DownDev, "NIC downstream (ketik - jika tidak ada)", defDown, func(v string) error {
+	step(&a.Gateway, "Gateway (ketik - jika tidak ada)", defGW, func(v string) error {
 		if v == "-" {
 			return nil
 		}
-		return e.checkDev(true)(v)
+		return checkIn(a.Addr)(v)
 	})
-	if a.DownDev == "-" {
-		a.DownDev = ""
+	if a.Gateway == "-" {
+		a.Gateway = ""
 	}
-	var clients, mgmt, dns string
-	if a.DownDev != "" && err == nil {
-		if a.DownDev == a.UpDev {
-			return a, errors.New("NIC downstream sama dengan upstream; pakai VLAN lewat web UI setelah setup")
+	defDNS := strings.Join(d.DNS, ", ")
+	if defDNS == "" {
+		defDNS = a.Gateway
+	}
+	var mgmt, dns string
+	step(&dns, "DNS (pisahkan koma)", defDNS, func(v string) error {
+		if len(list(v)) == 0 {
+			return errors.New("isi minimal satu DNS")
 		}
-		step(&a.DownAddr, "Alamat firewall di downstream (CIDR)", "10.255.1.1/30", checkCIDRHost)
-		if err != nil {
-			return a, err
-		}
-		down, _ := netip.ParsePrefix(a.DownAddr)
-		def := down.Masked().Addr().Next().String()
-		if def == down.Addr().String() {
-			def = down.Addr().Next().String()
-		}
-		step(&a.DownGW, "Gateway ke jaringan klien (alamat MikroTik)", def, checkIn(a.DownAddr))
-		step(&clients, "Jaringan klien di belakang MikroTik (CIDR, pisahkan koma)", "10.10.0.0/16, 192.168.0.0/16", checkNets(false))
-		a.ClientNets = list(clients)
-	}
-	if err != nil {
-		return a, err
-	}
-
-	e.printf("\n-- Akses & DNS --\n")
-	defMgmt := ""
-	if len(a.ClientNets) > 0 {
-		defMgmt = a.ClientNets[0]
-	}
-	step(&mgmt, "Jaringan yang boleh membuka panel & SSH (CIDR)", defMgmt, checkNets(false))
-	step(&dns, "DNS (pisahkan koma)", a.Gateway, func(v string) error {
-		for _, d := range list(v) {
-			if _, err := netip.ParseAddr(d); err != nil {
-				return fmt.Errorf("%q bukan alamat IP", d)
+		for _, x := range list(v) {
+			if _, err := netip.ParseAddr(x); err != nil {
+				return fmt.Errorf("%q bukan alamat IP", x)
 			}
 		}
 		return nil
 	})
+	step(&mgmt, "Boleh akses SSH & panel dari (CIDR, 0.0.0.0/0 = semua)", p.Masked().String(), checkNets(false))
 	a.MgmtAllow, a.DNS = list(mgmt), list(dns)
 	return a, err
 }
 
 func (e Env) summary(a Answers) {
-	e.printf("\n-- Ringkasan --\n")
-	e.printf("  upstream   %-8s %-18s gateway %s\n", a.UpDev, a.UpAddr, a.Gateway)
-	if a.DownDev != "" {
-		e.printf("  downstream %-8s %-18s klien %s via %s\n", a.DownDev, a.DownAddr, strings.Join(a.ClientNets, ", "), a.DownGW)
+	gw := a.Gateway
+	if gw == "" {
+		gw = "(tidak ada)"
 	}
-	e.printf("  panel/SSH dari %s, DNS %s\n", strings.Join(a.MgmtAllow, ", "), strings.Join(a.DNS, ", "))
+	e.printf("\n-- Ringkasan --\n")
+	e.printf("  NIC %s  IP %s  gateway %s  DNS %s\n", a.Dev, a.Addr, gw, strings.Join(a.DNS, ", "))
+	e.printf("  SSH & panel boleh dari %s\n", strings.Join(a.MgmtAllow, ", "))
 	e.printf("  blocklist Spamhaus + auto-ban aktif; VPN dan IDS nonaktif (aktifkan lewat web UI)\n\n")
 }
 
@@ -366,11 +396,12 @@ func (e Env) apply(c *config.Config) error {
 	for _, p := range allow {
 		nets = append(nets, p.String())
 	}
-	e.printf("\nSelesai. Buka panel dari jaringan %s:\n", strings.Join(nets, ", "))
+	e.printf("\nSelesai. Dari jaringan %s:\n", strings.Join(nets, ", "))
 	for _, i := range c.Interfaces {
 		for _, addr := range i.Addresses {
 			if p, err := netip.ParsePrefix(addr); err == nil {
-				e.printf("  https://%s:%d   (%s)\n", p.Addr(), c.Management.WebPort, i.Name)
+				e.printf("  Panel web : https://%s:%d   (login: password admin)\n", p.Addr(), c.Management.WebPort)
+				e.printf("  SSH       : ssh root@%s   (password root dari installer)\n", p.Addr())
 			}
 		}
 	}

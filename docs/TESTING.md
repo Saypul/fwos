@@ -28,10 +28,12 @@ Tanpa DHCP: pilih *Install fwos, jaringan installer diisi manual* — installer 
 | # | Cek | Harapan |
 |---|---|---|
 | 2.1 | ⚠️ Console VGA (tty1) | Wizard "=== fwos: setup awal ===" muncul otomatis, NIC terdeteksi terdaftar |
-| 2.2 | Isian salah | Mis. alamat `10.255.0.0/30` → pesan "itu alamat jaringan", pertanyaan diulang |
+| 2.1b | ⚠️ Bawaan dari installer | "Installer tadi memakai IP ..." tampil; NIC, IP, gateway, DNS terisi di `[kurung]` (cek `cat /etc/fwos/installer-net` bila kosong) |
+| 2.2 | Isian salah | Mis. alamat `192.168.1.0/24` → pesan "itu alamat jaringan", pertanyaan diulang |
 | 2.3 | Password admin | Tidak terlihat saat diketik; < 10 karakter ditolak |
-| 2.4 | Selesai | Ringkasan → `y` → "Selesai" + alamat `https://...:8443`; lalu prompt login biasa |
-| 2.5 | Login root | `/etc/issue` menampilkan petunjuk fwos |
+| 2.4 | Selesai | Ringkasan → `y` → "Selesai" + baris `Panel web : https://...:8443` dan `SSH : ssh root@...` |
+| 2.5 | Layar login | `/etc/issue` menampilkan IP fwos, alamat panel dan perintah SSH |
+| 2.5b | ⚠️ SSH | `ssh root@<ip>` dengan password root berhasil dari jaringan "boleh akses"; dari IP lain timeout |
 | 2.6 | Reboot | Wizard **tidak** muncul lagi |
 
 Bila wizard tidak muncul: login root, jalankan `fwctl setup`, dan kirim `systemctl status fwos-setup`.
@@ -42,8 +44,8 @@ Jalankan sebagai root:
 
 ```sh
 systemctl is-active systemd-networkd fwos-firewall fwos-web     # semua "active"
-networkctl                                                     # ens18/ens19 "routable"/"configured"
-ip -br addr; ip route                                          # alamat & route sesuai wizard
+networkctl                                                     # NIC manajemen "routable"/"configured"
+ip -br addr; ip route                                          # alamat & gateway sesuai wizard
 nft list table inet fwos | head -40                            # ruleset fwos ada
 resolvectl status | head                                       # DNS dari wizard
 ```

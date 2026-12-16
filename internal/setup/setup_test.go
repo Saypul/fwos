@@ -36,10 +36,11 @@ func env(t *testing.T, input string, secrets ...string) (Env, *bytes.Buffer, *ap
 	return e, out, a
 }
 
-func TestWizardDefaults(t *testing.T) {
-	// Accept every default, confirm, then a short password, a mismatch and
-	// finally a good one.
-	e, out, a := env(t, strings.Repeat("\n", 9)+"y\n", "short", "password-123", "password-124", "password-123", "password-123")
+func TestWizardInstallerDefaults(t *testing.T) {
+	// The installer's network is offered; accept every default, confirm,
+	// then a short password, a mismatch and finally a good one.
+	e, out, a := env(t, strings.Repeat("\n", 5)+"y\n", "short", "password-123", "password-124", "password-123", "password-123")
+	e.Detected = Detected{MAC: "bc:24:11:00:00:02", Addr: "192.168.1.50/24", Gateway: "192.168.1.1", DNS: []string{"1.1.1.1"}}
 	if err := Run(e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -47,27 +48,24 @@ func TestWizardDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("not applied: %v\n%s", err, out)
 	}
-	if c.Interfaces[0].Dev != "ens18" || c.Interfaces[0].Addresses[0] != "10.255.0.2/30" || c.Interfaces[1].Dev != "ens19" {
+	if len(c.Interfaces) != 1 || c.Interfaces[0].Dev != "ens19" || c.Interfaces[0].Addresses[0] != "192.168.1.50/24" {
 		t.Errorf("interfaces: %+v", c.Interfaces)
 	}
-	routes := map[string]string{}
-	for _, r := range c.Routes {
-		routes[r.To] = r.Via
+	if len(c.Routes) != 1 || c.Routes[0].Via != "192.168.1.1" {
+		t.Errorf("routes: %+v", c.Routes)
 	}
-	if routes["0.0.0.0/0"] != "10.255.0.1" || routes["10.10.0.0/16"] != "10.255.1.2" || routes["192.168.0.0/16"] != "10.255.1.2" {
-		t.Errorf("routes: %v", routes)
-	}
-	if obj := c.Object("admin"); obj == nil || obj.Addresses[0] != "10.10.0.0/16" {
+	if obj := c.Object("admin"); obj == nil || obj.Addresses[0] != "192.168.1.0/24" {
 		t.Errorf("management: %+v", obj)
 	}
-	if c.System.DNS[0] != "10.255.0.1" || c.WireGuard.Enabled || c.IDS.Enabled || !c.Blocklist.Active() {
+	if c.System.DNS[0] != "1.1.1.1" || c.WireGuard.Enabled || c.IDS.Enabled || !c.Blocklist.Active() {
 		t.Errorf("defaults wrong: dns=%v wg=%v ids=%v", c.System.DNS, c.WireGuard.Enabled, c.IDS.Enabled)
 	}
 	pass, _ := os.ReadFile(filepath.Join(a.StateDir(), "admin.pass"))
 	if strings.TrimSpace(string(pass)) != "hash:password-123" {
 		t.Errorf("admin.pass = %q", pass)
 	}
-	for _, want := range []string{"terlalu pendek", "tidak sama", "https://10.255.1.1:8443   (downstream)", "Buka panel dari jaringan 10.10.0.0/16"} {
+	for _, want := range []string{"terlalu pendek", "tidak sama", "NIC manajemen [ens19]", "IP fwos (CIDR, mis. 192.168.1.10/24) [192.168.1.50/24]",
+		"https://192.168.1.50:8443", "ssh root@192.168.1.50", "Dari jaringan 192.168.1.0/24"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output missing %q\n%s", want, out)
 		}
@@ -80,36 +78,60 @@ func TestWizardDefaults(t *testing.T) {
 func TestWizardValidatesAndRetries(t *testing.T) {
 	input := strings.Join([]string{
 		"eth9", "ens18", // unknown NIC, then ok
-		"10.255.0.0/30", "192.168.100.2/24", // network address rejected
-		"10.0.0.1", "192.168.100.1", // gateway outside subnet, then ok
-		"-", // no downstream
-		"",  // mgmt has no default without clients: must answer
-		"bogus", "192.168.100.0/24",
-		"1.1.1.1, 9.9.9.9",
-		"n", // redo
-		"", "", "", "-", "192.168.100.0/24", "", "y",
+		"",                           // no installer address: must answer
+		"10.0.0.0/24", "10.0.0.5/24", // network address rejected
+		"10.9.9.9", "-", // gateway outside subnet, then none
+		"", "9.9.9.9", // DNS required without a gateway
+		"bogus", "0.0.0.0/0", // mgmt from anywhere
+		"n",                                // redo
+		"", "10.0.0.6/24", "", "", "", "y", // gateway defaults to .1 now
 	}, "\n") + "\n"
 	e, out, a := env(t, input, "password-123", "password-123")
 	if err := Run(e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{`NIC "eth9" tidak ditemukan`, "itu alamat jaringan", "gateway harus di subnet 192.168.100.0/24",
-		"isi minimal satu jaringan", `"bogus" bukan CIDR`, "-- Ringkasan --"} {
+	for _, want := range []string{`NIC "eth9" tidak ditemukan`, "itu alamat jaringan", "gateway harus di subnet 10.0.0.0/24",
+		"isi minimal satu DNS", `"bogus" bukan CIDR`, "gateway (tidak ada)", "-- Ringkasan --"} {
 		if !strings.Contains(out.String(), want) {
-			t.Errorf("output missing %q", want)
+			t.Errorf("output missing %q\n%s", want, out)
 		}
 	}
 	c, err := config.Load(a.RunningPath())
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Second round kept the previous round's values as new defaults? No:
-	// defaults are the built-in ones, so upstream is 10.255.0.2/30 again.
-	if len(c.Interfaces) != 1 || c.Interfaces[0].Addresses[0] != "10.255.0.2/30" || c.System.DNS[0] != "10.255.0.1" {
-		t.Errorf("second round result: %+v dns=%v", c.Interfaces, c.System.DNS)
+	if c.Interfaces[0].Addresses[0] != "10.0.0.6/24" || len(c.Routes) != 1 || c.Routes[0].Via != "10.0.0.1" || c.System.DNS[0] != "10.0.0.1" {
+		t.Errorf("second round result: %+v %+v dns=%v", c.Interfaces, c.Routes, c.System.DNS)
 	}
-	if c.Object("clients") != nil || c.RuleIndex("cliout") >= 0 {
-		t.Error("no downstream: no clients object or cliout rule expected")
+	if obj := c.Object("admin"); obj == nil || obj.Addresses[0] != "10.0.0.0/24" {
+		t.Errorf("management: %+v", obj)
+	}
+}
+
+func TestLoadDetected(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "installer-net")
+	os.WriteFile(p, []byte("MAC=BC:24:11:00:00:01\nADDR=192.168.1.50/24\nGATEWAY=192.168.1.1\nDNS=127.0.0.53 8.8.8.8 fe80::1\n"), 0o644)
+	d := LoadDetected(p)
+	if d.MAC != "bc:24:11:00:00:01" || d.Addr != "192.168.1.50/24" || d.Gateway != "192.168.1.1" || len(d.DNS) != 1 || d.DNS[0] != "8.8.8.8" {
+		t.Errorf("detected = %+v", d)
+	}
+	os.WriteFile(p, []byte("ADDR=192.168.1.0/24\n"), 0o644)
+	if d := LoadDetected(p); d.Addr != "" {
+		t.Errorf("network address accepted: %+v", d)
+	}
+	if d := LoadDetected(filepath.Join(t.TempDir(), "none")); d.Addr != "" {
+		t.Error("missing file must give no defaults")
+	}
+
+	// Without a MAC the device name is used.
+	e, out, _ := env(t, "\n\n")
+	e.Detected = Detected{Dev: "ens19", Addr: "192.168.1.50/24"}
+	e.questions()
+	if !strings.Contains(out.String(), "NIC manajemen [ens19]") || !strings.Contains(out.String(), "[192.168.1.50/24]") {
+		t.Errorf("device-name fallback not offered:\n%s", out)
+	}
+	if d := LoadDetected(filepath.Join(t.TempDir(), "none")); d.Addr != "" {
+		t.Error("missing file must give no defaults")
 	}
 }
 
@@ -138,10 +160,9 @@ func TestWizardBakedConfigAndAbort(t *testing.T) {
 }
 
 func TestBuildRejectsBrokenInput(t *testing.T) {
-	_, err := Build(Answers{UpDev: "ens18", UpAddr: "10.255.0.2/30", Gateway: "10.255.0.1",
-		DownDev: "ens19", DownAddr: "10.255.1.1/30", DownGW: "10.255.9.9", ClientNets: []string{"10.10.0.0/16"},
+	_, err := Build(Answers{Dev: "ens18", Addr: "10.255.0.2/30", Gateway: "10.255.9.9",
 		MgmtAllow: []string{"10.10.0.0/24"}, DNS: []string{"10.255.0.1"}})
 	if err == nil || !strings.Contains(err.Error(), "gateway is not inside any interface subnet") {
-		t.Errorf("unreachable client gateway must fail: %v", err)
+		t.Errorf("unreachable gateway must fail: %v", err)
 	}
 }
