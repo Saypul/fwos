@@ -74,7 +74,7 @@ func TestUpdateFromPanel(t *testing.T) {
 		t.Errorf("check without token should explain the token")
 	}
 	page = body(t)(cl.PostForm(ts.URL+"/system/token", url.Values{"csrf": {csrf}, "token": {" t \n"}}))
-	if !strings.Contains(page, "Update tersedia: fwos 0.13.0") || !strings.Contains(page, "Pasang 0.13.0") {
+	if !strings.Contains(page, "Update tersedia: 0.13.0") || !strings.Contains(page, "Pasang 0.13.0") {
 		t.Errorf("no update notice after saving the token")
 	}
 	if update.LoadToken(a.StateDir()) != "t" {

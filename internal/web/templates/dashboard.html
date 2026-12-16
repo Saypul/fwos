@@ -1,30 +1,73 @@
 {{define "content"}}
-<h1>Dashboard</h1>
-<div class="stats">
-  <div class="card stat"><span class="muted">Uptime</span><b>{{or .Data.Uptime "-"}}</b></div>
-  <div class="card stat"><span class="muted">Jumlah rule</span><b>{{len .Cfg.Rules}}</b></div>
-  <div class="card stat"><span class="muted">Drop (forward)</span><b>{{.Data.DropFwd.Packets}}</b><small>{{bytes .Data.DropFwd.Bytes}}</small></div>
-  <div class="card stat"><span class="muted">Drop (ke firewall)</span><b>{{.Data.DropIn.Packets}}</b><small>{{bytes .Data.DropIn.Bytes}}</small></div>
+{{$d := .Data}}
+<div class="page-head">
+  <div>
+    <h1>Dashboard</h1>
+    <p class="muted">{{.Hostname}}{{with .Version}} · fwos {{.}}{{end}}</p>
+  </div>
+  {{if .Pending}}<span class="state warn"><span class="dot"></span>Menunggu konfirmasi</span>
+  {{else if .Dirty}}<span class="state warn"><span class="dot"></span>Ada perubahan belum diterapkan</span>
+  {{else}}<span class="state ok"><span class="dot"></span>Konfigurasi aktif tersinkron</span>{{end}}
 </div>
 
-<h2>Interface</h2>
-<div class="table-wrap"><table>
-<thead><tr><th>Nama</th><th>Device</th><th>Zona</th><th>Status</th><th>Alamat</th><th class="num">RX</th><th class="num">TX</th></tr></thead>
-<tbody>
-{{range .Data.Interfaces}}
-<tr>
-  <td>{{.Name}}</td><td><code>{{.Device}}</code></td><td><span class="tag">{{.Zone}}</span></td>
-  <td>{{if .Status.Up}}<span class="pill ok">up</span>{{else}}<span class="pill bad">down</span>{{end}}</td>
-  <td>{{range .Status.Addresses}}<code>{{.}}</code> {{else}}<span class="muted">{{join .Addresses ", "}} (belum aktif)</span>{{end}}</td>
-  <td class="num">{{bytes .Status.RxBytes}}</td><td class="num">{{bytes .Status.TxBytes}}</td>
-</tr>
-{{end}}
-</tbody></table></div>
+<section class="panel">
+  <h2 class="panel-title">Sistem</h2>
+  <div class="kpis">
+    <div class="kpi"><span class="kpi-label">Uptime</span><b class="kpi-value">{{or $d.Sys.Uptime "-"}}</b></div>
+    <div class="kpi">
+      <span class="kpi-label">Beban CPU (1 menit)</span><b class="kpi-value">{{$d.Sys.LoadPct}}<small>%</small></b>
+      <span class="meter" role="img" aria-label="{{$d.Sys.LoadPct}} persen"><meter min="0" max="100" low="70" high="90" optimum="0" value="{{$d.Sys.LoadPct}}"></meter></span>
+      <span class="kpi-note">load {{printf "%.2f" $d.Sys.Load}} · {{$d.Sys.CPUs}} vCPU</span>
+    </div>
+    <div class="kpi">
+      <span class="kpi-label">Memori</span><b class="kpi-value">{{$d.Sys.MemPct}}<small>%</small></b>
+      <span class="meter" role="img" aria-label="{{$d.Sys.MemPct}} persen"><meter min="0" max="100" low="75" high="90" optimum="0" value="{{$d.Sys.MemPct}}"></meter></span>
+      <span class="kpi-note">{{$d.Sys.MemUsedMB}} / {{$d.Sys.MemTotMB}} MB</span>
+    </div>
+    <a class="kpi" href="/network"><span class="kpi-label">Interface up</span><b class="kpi-value">{{$d.Up}}<small>/ {{len $d.Interfaces}}</small></b>
+      {{if eq $d.Up (len $d.Interfaces)}}<span class="kpi-note">semua terhubung</span>{{else}}<span class="kpi-note warn">ada interface down</span>{{end}}</a>
+  </div>
+</section>
 
-<h2>Routing statis</h2>
-<div class="table-wrap"><table>
-<thead><tr><th>Tujuan</th><th>Gateway</th></tr></thead>
-<tbody>{{range .Cfg.Routes}}<tr><td><code>{{.To}}</code></td><td><code>{{.Via}}</code></td></tr>{{else}}<tr><td colspan="2" class="muted">Tidak ada</td></tr>{{end}}</tbody>
-</table></div>
-<p class="muted">Interface dan routing diubah di menu <a href="/network">Jaringan</a>; termasuk akses manajemen. Semua pengaturan juga bisa diedit langsung sebagai teks di <a href="/config">config.yaml</a>.</p>
+<section class="panel">
+  <h2 class="panel-title">Keamanan</h2>
+  <div class="kpis c3">
+    <a class="kpi" href="/rules"><span class="kpi-label">Rule aktif</span><b class="kpi-value">{{$d.Rules}}</b><span class="kpi-note">dari {{len .Cfg.Rules}} rule</span></a>
+    <a class="kpi" href="/logs"><span class="kpi-label">Di-drop (forward)</span><b class="kpi-value">{{$d.DropFwd.Packets}}</b><span class="kpi-note">{{bytes $d.DropFwd.Bytes}} sejak ruleset dimuat</span></a>
+    <a class="kpi" href="/logs"><span class="kpi-label">Di-drop (ke firewall)</span><b class="kpi-value">{{$d.DropIn.Packets}}</b><span class="kpi-note">{{bytes $d.DropIn.Bytes}} sejak ruleset dimuat</span></a>
+    <a class="kpi" href="/blocklist"><span class="kpi-label">Blocklist</span><b class="kpi-value">{{$d.Manual}}{{with $d.Domains}}<small>+ {{.}} domain</small>{{end}}</b>
+      <span class="kpi-note">{{$d.Bans}} auto-ban aktif · {{if $d.BlockActive}}{{$d.FeedDrops}} drop dari feed{{else}}feed nonaktif{{end}}</span></a>
+    <a class="kpi" href="/wireguard"><span class="kpi-label">VPN</span>
+      {{if $d.VPN.Enabled}}<b class="kpi-value">{{$d.VPN.Online}}<small>/ {{$d.VPN.Peers}} online</small></b><span class="kpi-note">peer WireGuard</span>
+      {{else}}<b class="kpi-value off">Nonaktif</b><span class="kpi-note">aktifkan di menu VPN</span>{{end}}</a>
+    <a class="kpi" href="/ids"><span class="kpi-label">IDS / IPS</span>
+      {{if $d.IDS.Enabled}}{{if $d.IDS.Active}}<b class="kpi-value good">Aktif</b>{{else}}<b class="kpi-value bad">Mati</b>{{end}}<span class="kpi-note">mode {{$d.IDS.Mode}} · {{$d.IDS.Rules}} rule</span>
+      {{else}}<b class="kpi-value off">Nonaktif</b><span class="kpi-note">aktifkan di menu IDS</span>{{end}}</a>
+  </div>
+</section>
+
+<div class="split">
+  <section class="panel">
+    <div class="panel-head"><h2 class="panel-title">Interface</h2><a href="/network">Kelola</a></div>
+    <div class="table-wrap flush"><table>
+    <thead><tr><th>Nama</th><th>Device</th><th>Zona</th><th>Status</th><th>Alamat</th><th class="num">RX</th><th class="num">TX</th></tr></thead>
+    <tbody>
+    {{range $d.Interfaces}}
+    <tr>
+      <td><b>{{.Name}}</b></td><td><code>{{.Device}}</code></td><td><span class="tag">{{.Zone}}</span></td>
+      <td>{{if .Status.Up}}<span class="pill ok">up</span>{{else}}<span class="pill bad">down</span>{{end}}</td>
+      <td>{{range .Status.Addresses}}<code>{{.}}</code> {{else}}<span class="muted">{{join .Addresses ", "}} (belum aktif)</span>{{end}}</td>
+      <td class="num">{{bytes .Status.RxBytes}}</td><td class="num">{{bytes .Status.TxBytes}}</td>
+    </tr>
+    {{end}}
+    </tbody></table></div>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h2 class="panel-title">Routing statis</h2><a href="/network">Kelola</a></div>
+    <div class="table-wrap flush"><table>
+    <thead><tr><th>Tujuan</th><th>Gateway</th></tr></thead>
+    <tbody>{{range $d.Routes}}<tr><td><code>{{.To}}</code>{{if eq .To "0.0.0.0/0"}} <span class="tag">default</span>{{end}}</td><td><code>{{.Via}}</code></td></tr>{{else}}<tr><td colspan="2" class="muted">Tidak ada</td></tr>{{end}}</tbody>
+    </table></div>
+  </section>
+</div>
 {{end}}

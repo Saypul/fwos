@@ -317,7 +317,9 @@ func (s *Server) mutateMsg(w http.ResponseWriter, r *http.Request, back string, 
 }
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, "login", nil, nil)
+	// The hostname tells which firewall this is, as on commercial units.
+	c, _ := s.running()
+	s.render(w, r, "login", c, nil)
 }
 
 func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
@@ -335,38 +337,6 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	s.auth.logout(r)
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
-}
-
-func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
-	c, err := s.load()
-	if err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	var devs []string
-	for _, i := range c.Interfaces {
-		devs = append(devs, i.Device())
-	}
-	st := interfaceStatus(devs)
-	type row struct {
-		config.Interface
-		Status ifaceStatus
-	}
-	rows := make([]row, len(c.Interfaces))
-	for i, iface := range c.Interfaces {
-		rows[i] = row{iface, st[i]}
-	}
-	cnt := ruleCounters()
-	uptime := ""
-	if b, err := os.ReadFile("/proc/uptime"); err == nil {
-		if f, err := strconv.ParseFloat(strings.Fields(string(b))[0], 64); err == nil {
-			uptime = humanUptime(time.Duration(f) * time.Second)
-		}
-	}
-	s.render(w, r, "dashboard", c, map[string]any{
-		"Interfaces": rows, "Uptime": uptime,
-		"DropIn": cnt["default-input"], "DropFwd": cnt["default-forward"],
-	})
 }
 
 func (s *Server) rulesPage(w http.ResponseWriter, r *http.Request) {

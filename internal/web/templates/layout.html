@@ -5,50 +5,55 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {{if .CSRF}}<meta name="csrf" content="{{.CSRF}}">{{end}}
 <title>{{if .Hostname}}{{.Hostname}} · {{end}}fwos</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<script src="/static/theme.js"></script>
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/app.js" defer></script>
 </head>
-<body{{if .CSRF}} class="app"{{end}}>
+<body class="{{if .CSRF}}app{{else}}plain{{end}}">
 {{if .CSRF}}
-<aside class="side">
-  <div class="brand"><span class="logo">fw</span><div>fwos<small>{{.Hostname}}</small></div></div>
-  <nav>
-    <span class="group">Status</span>
-    <a href="/" {{if eq .Page "dashboard"}}class="on"{{end}}>Dashboard</a>
-    <a href="/traffic" {{if eq .Page "traffic"}}class="on"{{end}}>Trafik</a>
-    <a href="/logs" {{if eq .Page "logs"}}class="on"{{end}}>Log</a>
-    <span class="group">Jaringan</span>
-    <a href="/network" {{if eq .Page "network"}}class="on"{{end}}>Interface &amp; routing</a>
-    <a href="/rules" {{if eq .Page "rules"}}class="on"{{end}}>Rules</a>
-    <a href="/objects" {{if eq .Page "objects"}}class="on"{{end}}>Objek</a>
-    <span class="group">Keamanan</span>
-    <a href="/blocklist" {{if eq .Page "blocklist"}}class="on"{{end}}>Blocklist</a>
-    <a href="/ids" {{if eq .Page "ids"}}class="on"{{end}}>IDS / IPS</a>
-    <a href="/wireguard" {{if or (eq .Page "wireguard") (eq .Page "wg_peer")}}class="on"{{end}}>VPN</a>
-    <span class="group">Sistem</span>
-    <a href="/apply" {{if eq .Page "apply"}}class="on"{{end}}>Perubahan{{if .Dirty}} <span class="badge">baru</span>{{end}}</a>
-    <a href="/config" {{if eq .Page "config"}}class="on"{{end}}>config.yaml</a>
-    <a href="/system" {{if eq .Page "system"}}class="on"{{end}}>Update{{if .Update}} <span class="badge">1</span>{{end}}</a>
-  </nav>
-  <div class="side-foot">
-    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ghost">Keluar</button></form>
+<header class="topbar">
+  <button type="button" class="icon-btn menu-btn" data-menu aria-expanded="false" aria-controls="side" aria-label="Menu"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#menu"/></svg></button>
+  <a class="brand" href="/"><svg class="mark" aria-hidden="true"><use href="/static/icons.svg#mark"/></svg><b>fwos</b></a>
+  {{with .Hostname}}<span class="host"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#server"/></svg>{{.}}</span>{{end}}
+  <div class="top-right">
+    {{if .Update}}<a class="update-note" href="/system"><span class="dot"></span>Update tersedia: {{.Update}}</a>{{end}}
+    {{with .Version}}<span class="ver">v{{.}}</span>{{end}}
+    <button type="button" class="icon-btn" data-theme-toggle aria-label="Ganti tema terang/gelap" title="Tema terang/gelap"><svg class="i only-light" aria-hidden="true"><use href="/static/icons.svg#moon"/></svg><svg class="i only-dark" aria-hidden="true"><use href="/static/icons.svg#sun"/></svg></button>
+    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="icon-btn" aria-label="Keluar" title="Keluar"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#logout"/></svg></button></form>
   </div>
+</header>
+<aside class="side" id="side">
+  <nav aria-label="Menu utama">
+    <span class="group">Status</span>
+    <a href="/"{{if eq .Page "dashboard"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#dashboard"/></svg><span>Dashboard</span></a>
+    <a href="/traffic"{{if eq .Page "traffic"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#traffic"/></svg><span>Trafik</span></a>
+    <a href="/logs"{{if eq .Page "logs"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#logs"/></svg><span>Log</span></a>
+    <span class="group">Jaringan</span>
+    <a href="/network"{{if eq .Page "network"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#network"/></svg><span>Interface &amp; routing</span></a>
+    <a href="/rules"{{if eq .Page "rules"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#rules"/></svg><span>Rules</span></a>
+    <a href="/objects"{{if eq .Page "objects"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#objects"/></svg><span>Objek</span></a>
+    <span class="group">Keamanan</span>
+    <a href="/blocklist"{{if eq .Page "blocklist"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#blocklist"/></svg><span>Blocklist</span></a>
+    <a href="/ids"{{if eq .Page "ids"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#ids"/></svg><span>IDS / IPS</span></a>
+    <a href="/wireguard"{{if or (eq .Page "wireguard") (eq .Page "wg_peer")}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#vpn"/></svg><span>VPN</span></a>
+    <span class="group">Sistem</span>
+    <a href="/apply"{{if eq .Page "apply"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#changes"/></svg><span>Perubahan</span>{{if .Dirty}}<span class="count">baru</span>{{end}}</a>
+    <a href="/config"{{if eq .Page "config"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#config"/></svg><span>config.yaml</span></a>
+    <a href="/system"{{if eq .Page "system"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#update"/></svg><span>Update</span>{{if .Update}}<span class="count">1</span>{{end}}</a>
+  </nav>
 </aside>
 {{end}}
 <div class="body">
 {{if .CSRF}}
-<div class="topbar">
-  {{if .Update}}<a class="update-note" href="/system"><span class="dot"></span>Update tersedia: fwos {{.Update}}</a>{{end}}
-  {{with .Version}}<span class="muted">fwos {{.}}</span>{{end}}
-</div>
 {{if .Pending}}
-<div class="banner warn">
+<div class="banner warn" role="status">
   <span>Perubahan sudah diterapkan. Masih bisa mengakses panel? Klik <b>Konfirmasi</b>. Rollback otomatis dalam <b data-countdown="{{until .Deadline}}">{{until .Deadline}}</b> detik.</span>
   <form method="post" action="/confirm"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}"><button class="go">Konfirmasi</button></form>
   <form method="post" action="/rollback"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}"><button class="ghost">Rollback sekarang</button></form>
 </div>
 {{else if .Dirty}}
-<div class="banner info">
+<div class="banner info" role="status">
   <span>Ada perubahan yang belum aktif. <a href="/apply">Lihat perubahan</a></span>
   <form method="post" action="/apply"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}"><input type="hidden" name="confirm" value="120"><button class="go">Terapkan</button></form>
   <form method="post" action="/discard" data-confirm="Buang semua perubahan yang belum diterapkan?"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}"><button class="ghost">Batalkan</button></form>
@@ -56,8 +61,10 @@
 {{end}}
 {{end}}
 <main>
-{{if .Msg}}<p class="flash ok">{{.Msg}}</p>{{end}}
-{{if .Err}}<pre class="flash err">{{.Err}}</pre>{{end}}
+{{if .CSRF}}
+{{if .Msg}}<p class="flash ok" role="status">{{.Msg}}</p>{{end}}
+{{if .Err}}<pre class="flash err" role="alert">{{.Err}}</pre>{{end}}
+{{end}}
 {{template "content" .}}
 </main>
 </div>

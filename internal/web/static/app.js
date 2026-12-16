@@ -42,3 +42,22 @@ if (wgMode) {
   wgMode.addEventListener("change", sync);
   sync();
 }
+
+// Light/dark switch; without a saved choice the system setting applies.
+document.querySelectorAll("[data-theme-toggle]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const root = document.documentElement;
+    const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    root.dataset.theme = dark ? "light" : "dark";
+    try { localStorage.setItem("fwos-theme", root.dataset.theme); } catch (e) {}
+  });
+});
+
+// Phone layout: the menu button opens the sidebar.
+const menuBtn = document.querySelector("[data-menu]");
+if (menuBtn) {
+  menuBtn.addEventListener("click", () => {
+    const open = document.body.classList.toggle("menu-open");
+    menuBtn.setAttribute("aria-expanded", open);
+  });
+}

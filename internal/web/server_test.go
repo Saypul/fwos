@@ -150,3 +150,16 @@ func TestHumanUptime(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardShowsSystemAndSecurity(t *testing.T) {
+	ts, cl, _ := newTestServer(t)
+	page := body(t)(cl.PostForm(ts.URL+"/login", url.Values{"password": {"correct-horse-battery"}}))
+	for _, want := range []string{"Beban CPU", "Memori", "Interface up", "Rule aktif", "Blocklist", "IDS / IPS", "Konfigurasi aktif tersinkron"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("dashboard lacks %q", want)
+		}
+	}
+	if si := readSysInfo(); si.CPUs == 0 || si.MemTotMB == 0 || si.MemPct < 0 || si.MemPct > 100 {
+		t.Errorf("sysinfo = %+v", si)
+	}
+}
