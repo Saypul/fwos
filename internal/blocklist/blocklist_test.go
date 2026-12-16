@@ -269,6 +269,14 @@ func TestKernelIntegration(t *testing.T) {
 	if err := m.Add("2001:db8::/32", "", 0, nil); err != nil {
 		t.Fatal(err)
 	}
+	// Domains overlapping each other and a manual block load cleanly.
+	m.Resolve = fakeDNS(map[string][]string{"a.example": {"203.0.113.9", "198.51.100.20", "3fff::5"}, "b.example": {"198.51.100.20"}})
+	if _, err := m.AddDomain(context.Background(), "a.example", "", time.Hour, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.AddDomain(context.Background(), "b.example", "", 0, nil); err != nil {
+		t.Fatal(err)
+	}
 	if err := m.Sync(); err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +294,7 @@ func TestKernelIntegration(t *testing.T) {
 	}
 	m.RestoreAutoBans(bans)
 	out, _ := netnsNft(nil, "list", "table", "inet", "fwos")
-	for _, want := range []string{"1.19.0.0/16", "2001:678:254::/48", "203.0.113.9 timeout ", "2001:db8::/32", "192.0.2.7 timeout"} {
+	for _, want := range []string{"1.19.0.0/16", "2001:678:254::/48", "203.0.113.9 timeout ", "2001:db8::/32", "192.0.2.7 timeout", "198.51.100.20,", "3fff::5 timeout"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("after reload, table lacks %s", want)
 		}

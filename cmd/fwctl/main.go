@@ -47,8 +47,8 @@ const usage = `fwctl - fwos firewall control
   fwctl netcheck <cidr>...        print the networks of the given prefixes, or fail if one is invalid
   fwctl blocklist status          feeds, manual blocks and active auto-bans
   fwctl blocklist update          download feeds now
-  fwctl blocklist add <ip/cidr> [-for 24h] [-comment text]
-  fwctl blocklist del <ip/cidr>   remove a manual block
+  fwctl blocklist add <ip/cidr|domain> [-for 24h] [-comment text]
+  fwctl blocklist del <ip/cidr|domain>   remove a manual block
   fwctl blocklist unban <ip>      lift an auto-ban
   fwctl version                   print the installed version
   fwctl update [-check] [-tag v0.11.0] [-force]
@@ -353,6 +353,13 @@ func blocklistCmd(a *apply.Applier, bl *blocklist.Manager, args []string) error 
 			}
 			fmt.Printf("  manual %-20s %s %s\n", e.Addr, exp, e.Comment)
 		}
+		for _, e := range st.Domains {
+			exp := "permanent"
+			if !e.Expires.IsZero() {
+				exp = "until " + e.Expires.Local().Format(time.DateTime)
+			}
+			fmt.Printf("  domain %-20s %s %s -> %s %s\n", e.Name, exp, e.Comment, strings.Join(e.Addrs, ","), e.Error)
+		}
 		for _, b := range bl.AutoBans() {
 			fmt.Printf("  auto   %-20s %s left\n", b.Addr, time.Duration(b.Expires)*time.Second)
 		}
@@ -382,6 +389,13 @@ func blocklistCmd(a *apply.Applier, bl *blocklist.Manager, args []string) error 
 		if err != nil {
 			return err
 		}
+		if !blocklist.IsAddr(addr) {
+			e, err := bl.AddDomain(context.Background(), addr, *comment, *dur, blocklist.Protected(c))
+			if err == nil {
+				fmt.Printf("blocked %s: %s (re-resolved every %s by fwos-web)\n", e.Name, strings.Join(e.Addrs, ", "), blocklist.ResolveEvery)
+			}
+			return err
+		}
 		return bl.Add(addr, *comment, *dur, blocklist.Protected(c))
 	case "del":
 		addr, err := arg()
@@ -389,9 +403,13 @@ func blocklistCmd(a *apply.Applier, bl *blocklist.Manager, args []string) error 
 			return err
 		}
 		if p, perr := config.ParsePrefix(addr); perr == nil {
-			addr = p.String()
+			return bl.Remove(p.String())
 		}
-		return bl.Remove(addr)
+		name, err := blocklist.NormalizeDomain(addr)
+		if err != nil {
+			return err
+		}
+		return bl.RemoveDomain(name)
 	case "unban":
 		addr, err := arg()
 		if err != nil {

@@ -65,6 +65,7 @@ type ManualEntry struct {
 type state struct {
 	Feeds      map[string]*FeedState `json:"feeds"`
 	Manual     []ManualEntry         `json:"manual"`
+	Domains    []DomainEntry         `json:"domains,omitempty"`
 	LastUpdate time.Time             `json:"last_update,omitzero"`
 }
 
@@ -73,12 +74,14 @@ type Manager struct {
 	Nft   Exec
 	Fetch func(ctx context.Context, url string) (io.ReadCloser, error)
 	Now   func() time.Time
+	// Resolve looks up a blocked domain name.
+	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
 
 	mu sync.Mutex
 }
 
 func New(dir string) *Manager {
-	return &Manager{Dir: dir, Nft: nft, Fetch: httpFetch, Now: time.Now}
+	return &Manager{Dir: dir, Nft: nft, Fetch: httpFetch, Now: time.Now, Resolve: lookup}
 }
 
 func httpFetch(ctx context.Context, url string) (io.ReadCloser, error) {
@@ -315,6 +318,7 @@ type Status struct {
 	Feeds      map[string]FeedState
 	LastUpdate time.Time
 	Manual     []ManualEntry
+	Domains    []DomainEntry
 }
 
 func (m *Manager) Status() Status {
@@ -331,6 +335,7 @@ func (m *Manager) Status() Status {
 			s.Manual = append(s.Manual, e)
 		}
 	}
+	s.Domains = liveDomains(st.Domains, now)
 	return s
 }
 
@@ -369,11 +374,8 @@ func (m *Manager) Add(addr, comment string, d time.Duration, protected []netip.P
 	if d > 0 {
 		e.Expires = now.Add(d)
 	}
-	if _, err := m.Nft([]byte(elements(setFor(p, "bl_manual"), []string{manualElem(e, now)})), "-f", "-"); err != nil {
-		return err
-	}
 	st.Manual = append(st.Manual, e)
-	return m.persistManual(st, now)
+	return m.syncLocked(st, now)
 }
 
 func (m *Manager) Remove(addr string) error {
@@ -385,11 +387,10 @@ func (m *Manager) Remove(addr string) error {
 	if i < 0 {
 		return fmt.Errorf("%s tidak ada di daftar blokir manual", addr)
 	}
-	p, _ := netip.ParsePrefix(addr)
-	// The element may already have expired in the kernel; that is fine.
-	m.Nft(nil, "delete", "element", "inet", "fwos", setFor(p, "bl_manual"), "{ "+p.String()+" }")
+	// Reload rather than delete the element: a blocked domain may resolve
+	// into the prefix and must stay blocked.
 	st.Manual = slices.Delete(st.Manual, i, i+1)
-	return m.persistManual(st, now)
+	return m.syncLocked(st, now)
 }
 
 // Sync reloads the manual sets from state with the remaining timeouts.
@@ -398,9 +399,14 @@ func (m *Manager) Remove(addr string) error {
 func (m *Manager) Sync() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	st := m.load()
-	now := m.Now()
+	return m.syncLocked(m.load(), m.Now())
+}
+
+// syncLocked replaces the manual sets with the manual and domain blocks
+// in st in one transaction and saves st.
+func (m *Manager) syncLocked(st *state, now time.Time) error {
 	st.Manual = live(st.Manual, now)
+	st.Domains = liveDomains(st.Domains, now)
 	body := m.manualBody(st, now)
 	tx := "flush set inet fwos bl_manual_v4\nflush set inet fwos bl_manual_v6\n" + body
 	if _, err := m.Nft([]byte(tx), "-f", "-"); err != nil {
@@ -418,16 +424,45 @@ func (m *Manager) persistManual(st *state, now time.Time) error {
 
 func (m *Manager) manualBody(st *state, now time.Time) string {
 	var v4, v6 []string
+	add := func(p netip.Prefix, elem string) {
+		if p.Addr().Is4() {
+			v4 = append(v4, elem)
+		} else {
+			v6 = append(v6, elem)
+		}
+	}
+	var manual []netip.Prefix
 	for _, e := range st.Manual {
 		p, err := netip.ParsePrefix(e.Addr)
 		if err != nil {
 			continue
 		}
-		if p.Addr().Is4() {
-			v4 = append(v4, manualElem(e, now))
-		} else {
-			v6 = append(v6, manualElem(e, now))
+		manual = append(manual, p)
+		add(p, manualElem(e, now))
+	}
+	// Domain addresses, each once with the longest lifetime among the
+	// domains resolving to it, unless a manual block covers it already.
+	expires := map[netip.Addr]time.Time{}
+	var order []netip.Addr
+	for _, d := range st.Domains {
+		for _, s := range d.Addrs {
+			a, err := netip.ParseAddr(s)
+			if err != nil || slices.ContainsFunc(manual, func(p netip.Prefix) bool { return p.Contains(a) }) {
+				continue
+			}
+			cur, seen := expires[a]
+			switch {
+			case !seen:
+				order = append(order, a)
+				expires[a] = d.Expires
+			case !cur.IsZero() && (d.Expires.IsZero() || d.Expires.After(cur)):
+				expires[a] = d.Expires
+			}
 		}
+	}
+	for _, a := range order {
+		p := netip.PrefixFrom(a, a.BitLen())
+		add(p, manualElem(ManualEntry{Addr: p.String(), Expires: expires[a]}, now))
 	}
 	return elements("bl_manual_v4", v4) + elements("bl_manual_v6", v6)
 }
@@ -441,13 +476,6 @@ func manualElem(e ManualEntry, now time.Time) string {
 
 func live(es []ManualEntry, now time.Time) []ManualEntry {
 	return slices.DeleteFunc(es, func(e ManualEntry) bool { return !e.Expires.IsZero() && !e.Expires.After(now) })
-}
-
-func setFor(p netip.Prefix, base string) string {
-	if p.Addr().Is4() {
-		return base + "_v4"
-	}
-	return base + "_v6"
 }
 
 // AutoBan is an address the kernel banned for scanning.

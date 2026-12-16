@@ -196,7 +196,7 @@ Tiga sumber, semuanya di-drop di hook `prerouting` (prioritas raw, sebelum connt
 | Jenis | Asal | Berlaku | Cakupan |
 |---|---|---|---|
 | **Feed** | URL di `blocklist.feeds` (Spamhaus DROP, FireHOL, dll.) | otomatis tiap `update_hours`, atau tombol *Perbarui sekarang* | masuk dari `blocklist.zones`; keluar juga jika `outbound: true` |
-| **Manual** | halaman Blocklist, tombol *Blokir* di halaman Log, atau `fwctl blocklist add` | seketika, tanpa Terapkan | dua arah, semua zona, bisa juga untuk mengisolasi klien internal |
+| **Manual** | IP, CIDR atau **domain**: halaman Blocklist, tombol *Blokir* di halaman Log, atau `fwctl blocklist add` | seketika, tanpa Terapkan | dua arah, semua zona, bisa juga untuk mengisolasi klien internal |
 | **Auto-ban** | sumber yang membuka lebih dari `auto.threshold` koneksi terblokir per menit | otomatis di kernel selama `auto.ban_minutes` | masuk dari `blocklist.zones` |
 
 Pengaman:
@@ -204,13 +204,19 @@ Pengaman:
 - Blokir manual menolak alamat manajemen, IP firewall sendiri, gateway (VyOS/MikroTik) dan DNS.
 - Auto-ban hanya menghitung trafik yang memang akan di-drop, jadi layanan yang diizinkan tidak memicu ban.
 - Isi feed baru ditulis ke disk setelah kernel menerimanya, sehingga file rusak tidak bisa membuat firewall gagal dimuat saat boot. Jika satu feed gagal diunduh, salinan terakhir yang berhasil tetap dipakai. Feed kosong atau halaman error ditolak.
+- **Domain** di-resolve (A dan AAAA) lewat DNS firewall (`system.dns`), lalu IP-nya diblokir. Resolusi diulang tiap 5 menit, karena IP sebuah domain bisa berubah. Kalau DNS gagal, IP terakhir tetap diblokir. Keterbatasan yang perlu diketahui:
+  - Subdomain tidak ikut terblokir; tambahkan sendiri (`www.situs.com`, `m.situs.com`).
+  - Situs lain yang berbagi IP yang sama (CDN seperti Cloudflare, shared hosting) ikut terblokir.
+  - Klien yang memakai DNS lain bisa mendapat IP berbeda.
 - Apply dan rollback mempertahankan auto-ban yang sedang aktif serta sisa waktu blokir manual.
 
 ```
 fwctl blocklist status
 fwctl blocklist update
 fwctl blocklist add 203.0.113.9 -for 24h -comment "scanner"
+fwctl blocklist add situs-judi.example -comment "kebijakan kantor"
 fwctl blocklist del 203.0.113.9/32
+fwctl blocklist del situs-judi.example
 fwctl blocklist unban 198.51.100.50
 ```
 

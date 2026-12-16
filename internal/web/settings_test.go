@@ -1,6 +1,9 @@
 package web
 
 import (
+	"context"
+	"net"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -79,5 +82,34 @@ func TestSettingsForms(t *testing.T) {
 	}
 	if page := post("/ids/settings", url.Values{"enabled": {"on"}, "mode": {"bogus"}, "zones": {"core"}}); !strings.Contains(page, "flash err") {
 		t.Error("invalid IDS mode accepted")
+	}
+}
+
+func TestBlockDomainFromPanel(t *testing.T) {
+	ts, cl, _ := newTestServerWith(t, func(s *Server) {
+		s.bl.Resolve = func(_ context.Context, host string) ([]netip.Addr, error) {
+			if host != "situs-judi.example" {
+				return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+			}
+			return []netip.Addr{netip.MustParseAddr("198.51.100.20"), netip.MustParseAddr("10.255.0.1")}, nil
+		}
+	})
+	page := body(t)(cl.PostForm(ts.URL+"/login", url.Values{"password": {"correct-horse-battery"}}))
+	csrf := csrfRe.FindStringSubmatch(page)[1]
+	add := func(addr string) string {
+		return body(t)(cl.PostForm(ts.URL+"/blocklist/manual/add", url.Values{"csrf": {csrf}, "addr": {addr}, "duration": {"0"}}))
+	}
+	page = add("https://Situs-Judi.example/")
+	for _, want := range []string{"Domain situs-judi.example diblokir (198.51.100.20)", "dilindungi", "<b>situs-judi.example</b>"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if page = add("tidak-ada.example"); !strings.Contains(page, "tidak ditemukan") {
+		t.Error("unknown domain should be reported")
+	}
+	page = body(t)(cl.PostForm(ts.URL+"/blocklist/manual/remove", url.Values{"csrf": {csrf}, "addr": {"situs-judi.example"}}))
+	if strings.Contains(page, "<b>situs-judi.example</b>") || !strings.Contains(page, "dicabut") {
+		t.Error("domain not removed")
 	}
 }

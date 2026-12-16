@@ -206,3 +206,4 @@ dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; }
 .badge-err { color: var(--bad); }
 fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
 fieldset legend { font-weight: 500; padding: 0; margin-bottom: 4px; width: 100%; }
+.mono.wrap { white-space: normal; word-break: break-all; }

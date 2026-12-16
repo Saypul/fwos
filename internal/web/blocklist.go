@@ -2,9 +2,11 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"fwos/internal/blocklist"
@@ -25,7 +27,18 @@ func (s *Server) blocklistLoop() {
 	if err := s.bl.Sync(); err != nil {
 		log.Printf("blocklist sync: %v", err)
 	}
+	var resolved time.Time
 	for {
+		if time.Since(resolved) >= blocklist.ResolveEvery {
+			resolved = time.Now()
+			if c, err := s.running(); err == nil {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				if err := s.bl.RefreshDomains(ctx, blocklist.Protected(c)); err != nil {
+					log.Printf("blocklist domains: %v", err)
+				}
+				cancel()
+			}
+		}
 		if c, err := config.Load(s.a.RunningPath()); err == nil && c.Blocklist.Active() && s.bl.Due(c.Blocklist.UpdateHours) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			if err := s.bl.Update(ctx, c.Blocklist.Feeds); err != nil {
@@ -87,28 +100,50 @@ func (s *Server) blocklistUpdate(w http.ResponseWriter, r *http.Request) {
 
 var durations = map[string]time.Duration{"1h": time.Hour, "24h": 24 * time.Hour, "168h": 7 * 24 * time.Hour, "0": 0}
 
-func (s *Server) addBlock(r *http.Request) error {
+// addBlock blocks an IP/CIDR or a domain name from the form; for a
+// domain it returns a message naming the addresses blocked.
+func (s *Server) addBlock(r *http.Request) (string, error) {
 	d, ok := durations[r.PostFormValue("duration")]
 	if !ok {
 		d = 24 * time.Hour
 	}
 	c, err := s.running()
 	if err != nil {
-		return err
+		return "", err
 	}
-	return s.bl.Add(r.PostFormValue("addr"), r.PostFormValue("comment"), d, blocklist.Protected(c))
+	addr := r.PostFormValue("addr")
+	if blocklist.IsAddr(addr) {
+		return "", s.bl.Add(addr, r.PostFormValue("comment"), d, blocklist.Protected(c))
+	}
+	e, err := s.bl.AddDomain(r.Context(), addr, r.PostFormValue("comment"), d, blocklist.Protected(c))
+	if err != nil {
+		return "", err
+	}
+	msg := fmt.Sprintf("Domain %s diblokir (%s).", e.Name, strings.Join(e.Addrs, ", "))
+	if len(e.Skipped) > 0 {
+		msg += " Alamat yang dilindungi tidak diblokir: " + strings.Join(e.Skipped, ", ") + "."
+	}
+	return msg, nil
 }
 
 func (s *Server) blocklistAdd(w http.ResponseWriter, r *http.Request) {
-	if err := s.addBlock(r); err != nil {
+	msg, err := s.addBlock(r)
+	if err != nil {
 		redirect(w, r, "/blocklist", "err", err.Error())
 		return
 	}
-	redirect(w, r, "/blocklist", "msg", "Diblokir: "+r.PostFormValue("addr"))
+	if msg == "" {
+		msg = "Diblokir: " + r.PostFormValue("addr")
+	}
+	redirect(w, r, "/blocklist", "msg", msg)
 }
 
 func (s *Server) blocklistRemove(w http.ResponseWriter, r *http.Request) {
-	if err := s.bl.Remove(r.PostFormValue("addr")); err != nil {
+	remove := s.bl.Remove
+	if !blocklist.IsAddr(r.PostFormValue("addr")) {
+		remove = s.bl.RemoveDomain
+	}
+	if err := remove(r.PostFormValue("addr")); err != nil {
 		redirect(w, r, "/blocklist", "err", err.Error())
 		return
 	}
@@ -145,7 +180,7 @@ func (s *Server) blocklistAuto(w http.ResponseWriter, r *http.Request) {
 
 // blockAPI backs the "Blokir" buttons on the log page.
 func (s *Server) blockAPI(w http.ResponseWriter, r *http.Request) {
-	if err := s.addBlock(r); err != nil {
+	if _, err := s.addBlock(r); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, map[string]string{"error": err.Error()})
 		return
