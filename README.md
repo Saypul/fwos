@@ -18,7 +18,7 @@ ISP ── VyOS (IP statis, NAT)
 
 1. Unduh `fwos-<versi>-installer-amd64.iso` dari halaman **Releases** repo ini (cek dengan file `.sha256`).
 2. Boot di VM Proxmox → *Install fwos* → isi password root dan konfirmasi disk.
-3. Setelah reboot, wizard di console menanyakan **satu IP manajemen** (bawaannya IP yang dipakai installer; cukup tekan Enter) dan password admin.
+3. Installer menanyakan langkah demi langkah: IP fwos, gateway, DNS, password root, jaringan yang boleh mengelola, password panel web, lalu konfirmasi disk. Setelah reboot fwos langsung aktif, tanpa wizard.
 4. Buka panel `https://<ip-fwos>:8443` atau `ssh root@<ip-fwos>`. Interface lain, zona, rule, VPN dan IDS diatur dari panel, seperti setup awal FortiGate.
 
 Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[docs/TESTING.md](docs/TESTING.md)**.
@@ -34,7 +34,7 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **Blocklist** | Feed (Spamhaus DROP, FireHOL, dll.) diperbarui otomatis, blokir manual seketika (juga dari halaman Log), **auto-ban scanner** di kernel. Di-drop sebelum conntrack. |
 | **VPN** | WireGuard untuk HP/laptop dan site-to-site; tambah peer dari web dengan **QR code**; zona `vpn` sendiri; peer baru tanpa memutus tunnel lain. |
 | **IDS / IPS** | Suricata 7 + ET Open; mode pasif (alert) atau inline NFQUEUE **fail-open**; update rule otomatis & reload live; matikan signature / blokir sumber dari tabel alert. |
-| **Instalasi** | ISO installer (Debian 13 netboot + preseed) dan **wizard setup** di console saat boot pertama. |
+| **Instalasi** | ISO installer (Debian 13 netboot + preseed) yang menanyakan IP manajemen, akses dan password langkah demi langkah; boot pertama langsung aktif. |
 | **Keamanan panel** | HTTPS (sertifikat self-signed otomatis), password PBKDF2, CSRF, lockout login, CSP ketat, secret (kunci WireGuard) di luar `config.yaml`. |
 
 ## Konsep dasar
@@ -95,32 +95,30 @@ Kebijakan default:
 `fwos-<versi>-installer-amd64.iso` adalah installer Debian 13 (netboot) yang sudah berisi fwos. Ukurannya ±70 MB; paket diunduh dari `deb.debian.org`, jadi **VM butuh internet selama instalasi**.
 
 1. Proxmox: upload ISO ke storage, buat VM (BIOS SeaBIOS atau OVMF/UEFI, disk ≥ 8 GB, RAM ≥ 1 GB; ≥ 2 GB bila IDS akan dipakai, NIC VirtIO).
-   Saat instalasi, tempelkan sementara NIC pertama ke bridge yang punya DHCP dan akses internet. Bila tidak ada DHCP, pilih menu *Install fwos, jaringan installer diisi manual*.
-2. Boot ISO → **Install fwos** (otomatis setelah 10 detik).
-3. Installer hanya menanyakan dua hal:
-   - **password root**;
-   - **konfirmasi disk yang akan dihapus.** Periksa disk yang tertera sebelum memilih *Yes*.
-4. Setelah reboot, **wizard setup** muncul di console (tty1). Wizard hanya mengatur **alamat manajemen** fwos, seperti port mgmt di FortiGate:
+   Tempelkan NIC pertama ke bridge tempat fwos akan dikelola; dari IP itu VM juga harus bisa ke internet.
+2. Boot ISO → **Install fwos** (otomatis setelah 10 detik). Semua pertanyaan dijawab langsung di installer, langkah demi langkah:
 
-   | Pertanyaan | Bawaan (tekan Enter) |
-   |---|---|
-   | NIC manajemen | NIC yang dipakai installer |
-   | IP fwos (CIDR) | IP yang dipakai installer, mis. `192.168.1.50/24` |
-   | Gateway | gateway installer (`-` = tanpa gateway) |
-   | DNS | DNS installer |
-   | Boleh akses SSH & panel dari | subnet IP tadi (`0.0.0.0/0` = dari mana saja) |
-   | Password admin web | — (min. 10 karakter) |
+   | # | Layar installer | Contoh isian |
+   |---|---|---|
+   | 1 | IP address | `192.168.1.50/24` (IP tetap fwos) |
+   | 2 | Gateway | `192.168.1.1` |
+   | 3 | Name server (DNS) | `192.168.1.1` |
+   | 4 | Password root ×2 | untuk console dan SSH |
+   | 5 | Jaringan yang boleh mengakses SSH & panel web | `192.168.1.0/24` (bawaan: subnet IP tadi) |
+   | 6 | Password admin panel web ×2 | min. 10 karakter |
+   | 7 | Konfirmasi disk yang dihapus | periksa disknya, lalu *Yes* |
 
-   IP dari installer menjadi IP tetap (statis). Jika asalnya dari DHCP, reservasikan di server DHCP.
-5. Wizard menerapkan konfigurasi lalu menampilkan:
+   Setelah itu paket diunduh dan dipasang tanpa pertanyaan lagi. Entri menu *Install fwos, IP dari DHCP* memakai IP dari DHCP sebagai IP tetap (reservasikan di server DHCP).
+3. VM reboot dan fwos langsung aktif, tanpa wizard. Layar login console menampilkan:
    ```
-   Panel web : https://192.168.1.50:8443   (login: password admin)
-   SSH       : ssh root@192.168.1.50   (password root dari installer)
+   Panel web : https://192.168.1.50:8443
+   SSH       : ssh root@192.168.1.50
    ```
-   Alamat yang sama juga tampil di layar login console.
-6. Lanjutkan di panel web → **Jaringan**: tambah interface upstream/downstream (mis. `ens19` + VLAN ke MikroTik) dan route, lalu **Rule**, **VPN**, **IDS**.
+4. Lanjutkan di panel web → **Jaringan**: tambah interface upstream/downstream (mis. `ens19` + VLAN ke MikroTik) dan route, lalu **Rule**, **VPN**, **IDS**. Atau lewat CLI: `ssh root@<ip>`, edit `/etc/fwos/config.yaml`, `fwctl apply`.
 
-Wizard bisa dijalankan ulang selama belum ada konfigurasi aktif: login root lalu `fwctl setup`. Hasil wizard: satu interface `mgmt` (zona `mgmt`), blocklist Spamhaus + auto-ban aktif, VPN dan IDS nonaktif. SSH root dengan password diizinkan, tetapi hanya dari jaringan "boleh akses".
+Hasil instalasi: satu interface `mgmt` (zona `mgmt`) dengan IP dari installer, blocklist Spamhaus + auto-ban aktif, VPN dan IDS nonaktif. SSH root dengan password diizinkan, tetapi hanya dari jaringan yang boleh mengakses.
+
+Cadangan: bila langkah 5–6 dilewati (tombol *Go Back*), setelah reboot muncul **wizard console** yang menanyakan hal yang sama (IP manajemen, akses, password admin). Wizard juga bisa dijalankan manual selama belum ada konfigurasi aktif: login root lalu `fwctl setup`.
 
 Membangun ISO sendiri (butuh Docker; memakai container `debian:trixie`):
 

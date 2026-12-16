@@ -1,0 +1,24 @@
+Template: fwos/mgmt-allow
+Type: string
+Description: Jaringan yang boleh mengakses SSH dan panel web fwos:
+ IP yang baru Anda isi menjadi IP tetap fwos. SSH dan panel web
+ (https://<ip>:8443) hanya bisa dibuka dari jaringan di bawah ini.
+ .
+ Tulis dalam format CIDR, pisahkan dengan koma bila lebih dari satu.
+ Contoh: 192.168.1.0/24, 10.10.0.0/16. Isi 0.0.0.0/0 untuk semua.
+
+Template: fwos/web-password
+Type: password
+Description: Password admin panel web fwos:
+ Dipakai untuk login ke panel web. Minimal 10 karakter.
+ Password root (untuk console dan SSH) tetap yang tadi Anda isi.
+
+Template: fwos/web-password-again
+Type: password
+Description: Ulangi password admin panel web:
+ Ketik ulang password yang sama untuk memastikan tidak salah ketik.
+
+Template: fwos/error
+Type: error
+Description: Isian tidak valid
+ ${MSG}

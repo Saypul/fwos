@@ -7,6 +7,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,6 +35,8 @@ const usage = `fwctl - fwos firewall control
   fwctl passwd                    set the web UI admin password
   fwctl serve                     run the web UI
   fwctl setup                     first-boot console wizard (run by fwos-setup.service)
+  fwctl init [-allow cidr,...]    write config.yaml from the installer's network (run by the ISO installer)
+  fwctl netcheck <cidr>...        print the networks of the given prefixes, or fail if one is invalid
   fwctl blocklist status          feeds, manual blocks and active auto-bans
   fwctl blocklist update          download feeds now
   fwctl blocklist add <ip/cidr> [-for 24h] [-comment text]
@@ -55,6 +58,7 @@ func main() {
 	cfgPath := fs.String("c", a.CandidatePath(), "config file")
 	outDir := fs.String("o", "", "output directory (render)")
 	confirm := fs.Int("confirm", 120, "seconds before automatic rollback (apply)")
+	allow := fs.String("allow", "", "networks allowed to reach SSH and the web UI (init; default: the management subnet)")
 	fs.Parse(args)
 
 	var err error
@@ -105,6 +109,10 @@ func main() {
 	case "setup":
 		err = setup.Run(setup.Env{In: stdin, Out: os.Stdout, Secret: readSecret, Hash: web.HashPassword,
 			NICs: netinfo.Physical(), Detected: setup.LoadDetected(filepath.Join(a.StateDir(), "installer-net")), Applier: a})
+	case "init":
+		err = initCmd(a, *allow)
+	case "netcheck":
+		err = netcheck(fs.Args())
 	case "serve":
 		var s *web.Server
 		if s, err = web.New(a); err == nil {
@@ -118,6 +126,54 @@ func main() {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
+}
+
+// initCmd builds the candidate config from the network the Debian
+// installer configured, so first boot applies it without questions.
+func initCmd(a *apply.Applier, allow string) error {
+	if _, err := os.Stat(a.CandidatePath()); err == nil {
+		return fmt.Errorf("%s already exists", a.CandidatePath())
+	}
+	d := setup.LoadDetected(filepath.Join(a.StateDir(), "installer-net"))
+	if d.Dev == "" || d.Addr == "" {
+		return fmt.Errorf("installer network unknown (installer-net has no DEV/ADDR)")
+	}
+	p := netip.MustParsePrefix(d.Addr)
+	ans := setup.Answers{Dev: d.Dev, Addr: d.Addr, Gateway: d.Gateway, DNS: d.DNS,
+		MgmtAllow: strings.FieldsFunc(allow, func(r rune) bool { return r == ',' || r == ' ' })}
+	if len(ans.DNS) == 0 && ans.Gateway != "" {
+		ans.DNS = []string{ans.Gateway}
+	}
+	if len(ans.MgmtAllow) == 0 {
+		ans.MgmtAllow = []string{p.Masked().String()}
+	}
+	c, err := setup.Build(ans)
+	if err != nil {
+		return err
+	}
+	if err := c.Save(a.CandidatePath()); err != nil {
+		return err
+	}
+	fmt.Printf("config written: %s on %s, SSH & web from %s\n", d.Addr, d.Dev, strings.Join(ans.MgmtAllow, ", "))
+	return nil
+}
+
+func netcheck(args []string) error {
+	var nets []string
+	for _, arg := range args {
+		for _, v := range strings.FieldsFunc(arg, func(r rune) bool { return r == ',' || r == ' ' }) {
+			p, err := netip.ParsePrefix(v)
+			if err != nil {
+				return fmt.Errorf("%q is not a CIDR prefix", v)
+			}
+			nets = append(nets, p.Masked().String())
+		}
+	}
+	if len(nets) == 0 {
+		return fmt.Errorf("no network given")
+	}
+	fmt.Println(strings.Join(nets, ", "))
+	return nil
 }
 
 func renderCmd(path, out string) error {

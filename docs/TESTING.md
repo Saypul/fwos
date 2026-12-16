@@ -7,7 +7,7 @@ Jika ada yang gagal, kirim: langkah ke berapa, foto/salinan layar, dan output pe
 ## 0. Persiapan VM (Proxmox)
 
 - 2 vCPU, RAM 2 GB (cukup 1 GB bila IDS tidak diuji), disk 8 GB, BIOS default (SeaBIOS). Uji juga UEFI (OVMF) bila sempat.
-- `net0` VirtIO. **Saat instalasi** tempel ke bridge yang punya DHCP + internet.
+- `net0` VirtIO, tempel ke bridge tempat fwos dikelola; dari IP fwos harus ada akses internet.
 - Untuk uji fungsi firewall (langkah 4 dst.) siapkan `net1` VirtIO dan satu VM klien kecil di belakangnya.
 
 ## 1. Instalasi dari ISO ⚠️
@@ -17,26 +17,26 @@ Jika ada yang gagal, kirim: langkah ke berapa, foto/salinan layar, dan output pe
 | 1.1 | Boot ISO (BIOS) | Menu "Debian GNU/Linux installer", entri **Install fwos** terpilih, jalan sendiri setelah 10 detik |
 | 1.2 | Boot ISO (UEFI) | Menu GRUB dengan 4 entri fwos, default *Install fwos* setelah 10 detik |
 | 1.3 | Instalasi berjalan | Bahasa, keyboard, zona waktu, mirror **tidak** ditanyakan |
-| 1.4 | ⚠️ Password root | **Ditanyakan** (dua kali) |
-| 1.5 | ⚠️ Disk | Layar konfirmasi "Write the changes to disks?" **muncul** dan menyebut disk yang benar |
-| 1.6 | Selesai | Reboot otomatis ke sistem terpasang (lepas ISO bila boot ke installer lagi) |
+| 1.4 | ⚠️ Jaringan | Ditanya **IP address**, gateway, name server (bila ada >1 NIC mungkin juga NIC). Isi IP tetap fwos, mis. `192.168.1.50/24` |
+| 1.5 | ⚠️ Password root | **Ditanyakan** (dua kali) |
+| 1.6 | ⚠️ Akses manajemen | Layar "Jaringan yang boleh mengakses SSH dan panel web fwos" muncul, terisi subnet IP tadi. Isian `bogus` → pesan "Isian tidak valid", ditanya ulang |
+| 1.7 | ⚠️ Password panel | Ditanya dua kali; < 10 karakter atau beda → pesan error, ditanya ulang |
+| 1.8 | ⚠️ Disk | Layar konfirmasi "Write the changes to disks?" **muncul** dan menyebut disk yang benar |
+| 1.9 | Selesai | Reboot otomatis ke sistem terpasang (lepas ISO bila boot ke installer lagi) |
 
-Tanpa DHCP: pilih *Install fwos, jaringan installer diisi manual* — installer menanyakan IP/gateway/DNS.
+Entri *Install fwos, IP dari DHCP*: langkah 1.4 dilewati, IP dari DHCP dipakai.
 
-## 2. Boot pertama & wizard ⚠️
+## 2. Boot pertama ⚠️
 
 | # | Cek | Harapan |
 |---|---|---|
-| 2.1 | ⚠️ Console VGA (tty1) | Wizard "=== fwos: setup awal ===" muncul otomatis, NIC terdeteksi terdaftar |
-| 2.1b | ⚠️ Bawaan dari installer | "Installer tadi memakai IP ..." tampil; NIC, IP, gateway, DNS terisi di `[kurung]` (cek `cat /etc/fwos/installer-net` bila kosong) |
-| 2.2 | Isian salah | Mis. alamat `192.168.1.0/24` → pesan "itu alamat jaringan", pertanyaan diulang |
-| 2.3 | Password admin | Tidak terlihat saat diketik; < 10 karakter ditolak |
-| 2.4 | Selesai | Ringkasan → `y` → "Selesai" + baris `Panel web : https://...:8443` dan `SSH : ssh root@...` |
-| 2.5 | Layar login | `/etc/issue` menampilkan IP fwos, alamat panel dan perintah SSH |
-| 2.5b | ⚠️ SSH | `ssh root@<ip>` dengan password root berhasil dari jaringan "boleh akses"; dari IP lain timeout |
-| 2.6 | Reboot | Wizard **tidak** muncul lagi |
+| 2.1 | ⚠️ Console VGA (tty1) | **Tidak** ada wizard; sekilas "Konfigurasi bawaan ditemukan … Selesai", lalu layar login |
+| 2.2 | Layar login | Menampilkan IP fwos, `Panel web : https://<ip>:8443` dan `SSH : ssh root@<ip>` |
+| 2.3 | ⚠️ Panel web | Dari jaringan yang diizinkan, panel terbuka dan login dengan password panel berhasil |
+| 2.4 | ⚠️ SSH | `ssh root@<ip>` dengan password root berhasil dari jaringan yang diizinkan; dari IP lain timeout |
+| 2.5 | Reboot | Tetap tanpa wizard, IP sama |
 
-Bila wizard tidak muncul: login root, jalankan `fwctl setup`, dan kirim `systemctl status fwos-setup`.
+Bila wizard muncul juga, berarti jawaban installer tidak tersimpan: jawab wizardnya, lalu kirim `cat /etc/fwos/installer-net` dan `ls -l /etc/fwos`.
 
 ## 3. Sistem setelah setup ⚠️
 

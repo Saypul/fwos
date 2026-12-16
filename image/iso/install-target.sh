@@ -28,9 +28,25 @@ if [ -n "$dev" ]; then
 		echo "MAC=$(cat "/sys/class/net/$dev/address" 2>/dev/null)"
 		echo "ADDR=$(ip -4 -o addr show dev "$dev" scope global | awk '{print $4; exit}')"
 		echo "GATEWAY=$(ip -4 route show default dev "$dev" | awk '{print $3; exit}')"
-		echo "DNS=$(awk '/^nameserver/{printf "%s ", $2}' /etc/resolv.conf 2>/dev/null)"
+		# The installer's resolv.conf holds the DNS asked during install;
+		# the target's may already point at systemd-resolved's stub.
+		for f in "$SRC/resolv.conf" /etc/resolv.conf; do
+			if [ -s "$f" ]; then
+				echo "DNS=$(awk '/^nameserver/{printf "%s ", $2}' "$f")"
+				break
+			fi
+		done
 	} > /etc/fwos/installer-net
 fi
+
+# Answers from the installer's fwos questions (ask.sh): write config.yaml
+# and the web password so first boot applies them without a wizard. If
+# anything is missing, the first-boot wizard asks instead.
+if [ -s "$SRC/mgmt-allow" ] && [ -s "$SRC/webpass" ] && /usr/local/bin/fwctl init -allow "$(cat "$SRC/mgmt-allow")"; then
+	p=$(cat "$SRC/webpass")
+	printf '%s\n%s\n' "$p" "$p" | /usr/local/bin/fwctl passwd >/dev/null 2>&1 || rm -f /etc/fwos/config.yaml /etc/fwos/admin.pass
+fi
+rm -f "$SRC/webpass"
 
 # Root logs in over SSH with the installer password, like a FortiGate's
 # admin account; the firewall only lets management.allow reach port 22.
