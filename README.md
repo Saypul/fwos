@@ -1,0 +1,295 @@
+# fwos
+
+**fwos** adalah OS firewall ringan untuk jaringan sendiri: Debian 13 + nftables, dikelola lewat web UI berbahasa Indonesia, CLI `fwctl`, dan satu file konfigurasi `config.yaml`. Seluruh logika ada di satu binary Go statis (±10 MB) tanpa dependensi runtime selain paket Debian standar.
+
+Dirancang sebagai **firewall routed (tanpa NAT)** di antara VyOS (router core, pemegang IP publik) dan MikroTik (distribusi), berjalan sebagai VM di Proxmox. Pola yang sama berlaku untuk topologi lain: zona dan rule-nya bebas.
+
+```
+ISP ── VyOS (IP statis, NAT)
+         │  vmbr1  (bridge internal Proxmox, tanpa NIC fisik)
+       fwos   ens18 = zona "core"
+         │  vmbr0 + VLAN tag  (NIC fisik satu-satunya)
+       fwos   ens19 = zona "dist"
+         │
+     MikroTik ── klien
+```
+
+## Mulai cepat
+
+1. Unduh `fwos-<versi>-installer-amd64.iso` dari halaman **Releases** repo ini (cek dengan file `.sha256`).
+2. Boot di VM Proxmox → *Install fwos* → isi password root dan konfirmasi disk.
+3. Setelah reboot, jawab **wizard setup** di console → buka panel `https://<ip-fwos>:8443`.
+
+Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[docs/TESTING.md](docs/TESTING.md)**.
+
+## Fitur
+
+| Area | Yang bisa dilakukan |
+|---|---|
+| **Firewall** | Rule berbasis zona (`from`/`to`), objek alamat, protokol & port, accept/drop/reject, log per rule, hit counter, urutan naik/turun. IPv4 & IPv6. Kebijakan default drop. |
+| **Jaringan** | Interface (VLAN, MTU, beberapa alamat), routing statis, hostname & DNS lewat form; deteksi NIC; ganti nama zona otomatis memperbarui semua referensi. |
+| **Aman diubah** | Konfigurasi *kandidat* vs *berjalan* dengan diff; **commit-confirm** (rollback otomatis bila tidak dikonfirmasi, juga setelah reboot); akses manajemen tidak bisa terkunci oleh rule sendiri. |
+| **Monitoring** | Dashboard, grafik trafik RX/TX per interface (1 jam / 24 jam), viewer log drop real-time dengan filter dan "teratas". |
+| **Blocklist** | Feed (Spamhaus DROP, FireHOL, dll.) diperbarui otomatis, blokir manual seketika (juga dari halaman Log), **auto-ban scanner** di kernel. Di-drop sebelum conntrack. |
+| **VPN** | WireGuard untuk HP/laptop dan site-to-site; tambah peer dari web dengan **QR code**; zona `vpn` sendiri; peer baru tanpa memutus tunnel lain. |
+| **IDS / IPS** | Suricata 7 + ET Open; mode pasif (alert) atau inline NFQUEUE **fail-open**; update rule otomatis & reload live; matikan signature / blokir sumber dari tabel alert. |
+| **Instalasi** | ISO installer (Debian 13 netboot + preseed) dan **wizard setup** di console saat boot pertama. |
+| **Keamanan panel** | HTTPS (sertifikat self-signed otomatis), password PBKDF2, CSRF, lockout login, CSP ketat, secret (kunci WireGuard) di luar `config.yaml`. |
+
+## Konsep dasar
+
+- **Zona.** Setiap interface masuk satu zona (`core`, `dist`, `vpn`, ...). Rule ditulis antar zona: `from: dist` → `to: core`. Chain `forward` untuk trafik yang *melewati* firewall, `input` untuk trafik *ke* firewall sendiri.
+- **Evaluasi rule** dari atas ke bawah; rule pertama yang cocok menang. Yang tidak cocok di-drop (dan di-log, dibatasi 10/detik). Koneksi *established/related* otomatis lolos.
+- **Satu sumber kebenaran.** Semua ada di `/etc/fwos/config.yaml`. Web UI hanya mengedit file itu; `fwctl apply` merender nftables, systemd-networkd, sysctl, WireGuard dan Suricata darinya.
+- **Kandidat → terapkan → konfirmasi.** Perubahan disimpan dulu sebagai kandidat, ditinjau lewat diff, lalu diterapkan. Bila tidak dikonfirmasi dalam waktu yang dipilih (default 2 menit), semuanya kembali ke konfigurasi terakhir yang dikonfirmasi.
+- **Data runtime terpisah dari konfigurasi.** Isi feed blocklist, blokir manual, auto-ban, kunci WireGuard dan rule Suricata dikelola sendiri (di `/etc/fwos/...`) dan bertahan melewati apply/rollback.
+
+## Struktur repo
+
+| Path | Isi |
+|---|---|
+| `cmd/fwctl` | CLI & server web (satu binary) |
+| `internal/config` | Model & validasi `config.yaml` |
+| `internal/render` | Generator nftables, networkd, sysctl, Suricata |
+| `internal/apply` | Pemasangan file, aktivasi, commit-confirm & rollback |
+| `internal/web` | Web UI (template & aset di-embed) |
+| `internal/blocklist`, `wireguard`, `ids`, `setup`, `netinfo` | Fitur masing-masing |
+| `deploy/` | Unit systemd & `install.sh` untuk Debian yang sudah terpasang |
+| `image/iso/` | Builder ISO installer (preseed, menu boot, skrip pasca-instalasi) |
+| `examples/config.yaml` | Contoh konfigurasi lengkap dengan komentar |
+
+## Cara kerja
+
+| Komponen | Fungsi |
+|---|---|
+| `/etc/fwos/config.yaml` | Konfigurasi **kandidat**: diedit lewat web UI atau teks |
+| `/etc/fwos/running.yaml` | Konfigurasi yang sedang **aktif** |
+| `fwctl apply` | Validasi → `nft -c` → pasang nftables + systemd-networkd + sysctl |
+| commit-confirm | Setelah apply ada timer rollback (default 120 detik). Tanpa `fwctl confirm`, sistem kembali ke konfigurasi terakhir yang dikonfirmasi |
+| reboot saat pending | `fwctl boot-check` mengembalikan konfigurasi terakhir yang dikonfirmasi sebelum firewall dimuat |
+
+Kebijakan default:
+- **input** (ke firewall sendiri): drop. Hanya `management.allow` yang boleh SSH/web UI. Rule ini selalu ditaruh paling atas sehingga rule buatan pengguna tidak bisa mengunci admin.
+- **forward**: drop, kecuali yang diizinkan rule. Koneksi *established/related* otomatis lolos.
+- Paket yang di-drop default di-log (dibatasi 10/detik): `journalctl -k | grep fwos`.
+
+## Setup Proxmox (1 NIC)
+
+1. Buat bridge internal untuk link VyOS ↔ fwos di **Datacenter → node → Network → Create → Linux Bridge**:
+   `vmbr1`, tanpa *bridge port*, tanpa IP.
+2. VM VyOS: tambahkan NIC di `vmbr1` (sisi LAN VyOS, mis. `10.255.0.1/30`).
+3. VM fwos (dari ISO fwos, 2 vCPU, RAM 1 GB atau 2 GB bila IDS dipakai, disk 8 GB):
+   - `net0` → `vmbr1`, model VirtIO, **Firewall tidak dicentang** → `ens18` (core)
+   - `net1` → `vmbr0`, model VirtIO, **VLAN Tag** = VLAN ke MikroTik → `ens19` (dist)
+4. Pastikan `vmbr0` *VLAN aware* dan port switch/MikroTik mengirim VLAN tersebut secara tagged.
+5. Di VyOS, arahkan route ke jaringan klien lewat fwos (`10.255.0.2`), bukan langsung ke MikroTik.
+   Di MikroTik, default route ke fwos (`10.255.1.1`).
+
+> Nama `ens18`/`ens19` bisa berbeda. Cek dengan `ip link` di VM.
+
+## Instalasi
+
+### Dari ISO installer (disarankan)
+
+`fwos-<versi>-installer-amd64.iso` adalah installer Debian 13 (netboot) yang sudah berisi fwos. Ukurannya ±70 MB; paket diunduh dari `deb.debian.org`, jadi **VM butuh internet selama instalasi**.
+
+1. Proxmox: upload ISO ke storage, buat VM (BIOS SeaBIOS atau OVMF/UEFI, disk ≥ 8 GB, RAM ≥ 1 GB; ≥ 2 GB bila IDS akan dipakai, NIC VirtIO).
+   Saat instalasi, tempelkan sementara NIC pertama ke bridge yang punya DHCP dan akses internet. Bila tidak ada DHCP, pilih menu *Install fwos, jaringan installer diisi manual*.
+2. Boot ISO → **Install fwos** (otomatis setelah 10 detik).
+3. Installer hanya menanyakan dua hal:
+   - **password root**;
+   - **konfirmasi disk yang akan dihapus.** Periksa disk yang tertera sebelum memilih *Yes*.
+4. Setelah reboot, **wizard setup** muncul di console (tty1). Pindahkan NIC VM ke bridge akhirnya (`vmbr1` ke VyOS, `vmbr0` + VLAN ke MikroTik), lalu jawab:
+   NIC upstream & IP, gateway VyOS, NIC downstream & IP, gateway MikroTik, jaringan klien, jaringan yang boleh membuka panel, DNS, dan password admin web.
+5. Wizard menerapkan konfigurasi dan menampilkan alamat panel, mis. `https://10.255.1.1:8443`.
+
+Wizard bisa dijalankan ulang selama belum ada konfigurasi aktif: login root lalu `fwctl setup`. Hasil wizard: blocklist Spamhaus + auto-ban aktif, VPN dan IDS nonaktif (aktifkan dari web UI).
+
+Membangun ISO sendiri (butuh Docker; memakai container `debian:trixie`):
+
+```sh
+make iso                    # hasil: dist/fwos-<versi>-installer-amd64.iso + .sha256
+make iso MINI=mini.iso      # pakai mini.iso yang sudah diunduh
+```
+
+`mini.iso` selalu dicek terhadap `SHA256SUMS` resmi Debian sebelum di-remaster.
+
+### Manual di Debian 13 yang sudah terpasang
+
+Build di mesin mana pun yang punya Go:
+
+```sh
+make dist          # menghasilkan fwos-0.7.0.tar.gz
+scp fwos-0.7.0.tar.gz root@<vm>:
+```
+
+Di VM (lebih aman dari **console Proxmox**, bukan SSH):
+
+```sh
+tar xzf fwos-0.7.0.tar.gz && sh deploy/install.sh
+nano /etc/fwos/config.yaml
+fwctl validate
+fwctl passwd
+fwctl apply -confirm 0
+systemctl disable networking && mv /etc/network/interfaces /etc/network/interfaces.old
+reboot
+```
+
+Web UI: `https://<ip-fwos>:8443` (sertifikat self-signed dibuat otomatis).
+
+## Jaringan (interface & route)
+
+Menu **Jaringan** mengatur interface (device, VLAN, zona, alamat, MTU), routing statis, hostname dan DNS tanpa menyentuh YAML. NIC yang terdeteksi tapi belum dipakai ditampilkan untuk dipilih.
+
+- Interface yang sedang Anda pakai untuk membuka panel ditandai *Anda terhubung lewat sini*, dan mengedit atau menghapusnya memunculkan peringatan.
+- Mengganti zona interface yang satu-satunya di zona itu ke nama baru dianggap **ganti nama zona**: rule, `blocklist.zones` dan `wireguard.listen_zones` ikut diperbarui.
+- Menghapus interface yang zonanya masih dipakai rule ditolak, dengan daftar rule yang memakainya.
+- Route ditolak jika gateway-nya tidak berada di subnet interface mana pun atau tujuannya duplikat. Kolom *Keluar lewat* menunjukkan interface yang dipakai.
+
+Akses manajemen (`management.allow`, SSH, port web) sengaja tetap lewat editor YAML di menu Konfigurasi.
+
+## Monitoring
+
+- **Trafik**: grafik throughput RX/TX per interface (bit/s). Rentang 1 jam (sampel tiap 5 detik) dan 24 jam (rata-rata per menit). Riwayat 24 jam disimpan di `/etc/fwos/traffic.json` sehingga tetap ada setelah restart. Arahkan kursor ke grafik untuk melihat nilai; tombol *Tabel* menampilkan angka mentahnya.
+- **Log**: paket yang di-drop oleh kebijakan default dan rule dengan `log: true`, dibaca dari log kernel (journald) dan diperbarui tiap 3 detik. Bisa difilter per IP, port, interface, rule, aksi, dan chain. Ada ringkasan sumber, port tujuan, dan rule teratas; klik salah satunya untuk memfilter.
+
+Agar log tetap ada setelah reboot, pastikan journald persisten: `mkdir -p /var/log/journal && systemctl restart systemd-journald`.
+
+## Blocklist
+
+Tiga sumber, semuanya di-drop di hook `prerouting` (prioritas raw, sebelum conntrack), sehingga tetap ringan walau feed berisi ribuan prefix:
+
+| Jenis | Asal | Berlaku | Cakupan |
+|---|---|---|---|
+| **Feed** | URL di `blocklist.feeds` (Spamhaus DROP, FireHOL, dll.) | otomatis tiap `update_hours`, atau tombol *Perbarui sekarang* | masuk dari `blocklist.zones`; keluar juga jika `outbound: true` |
+| **Manual** | halaman Blocklist, tombol *Blokir* di halaman Log, atau `fwctl blocklist add` | seketika, tanpa Terapkan | dua arah, semua zona, bisa juga untuk mengisolasi klien internal |
+| **Auto-ban** | sumber yang membuka lebih dari `auto.threshold` koneksi terblokir per menit | otomatis di kernel selama `auto.ban_minutes` | masuk dari `blocklist.zones` |
+
+Pengaman:
+- Subnet firewall, route internal, `management.allow` dan `blocklist.allow` **tidak pernah** diblokir oleh feed atau auto-ban, termasuk ketika feed memuat `10.0.0.0/8` (FireHOL level1 memuat bogon).
+- Blokir manual menolak alamat manajemen, IP firewall sendiri, gateway (VyOS/MikroTik) dan DNS.
+- Auto-ban hanya menghitung trafik yang memang akan di-drop, jadi layanan yang diizinkan tidak memicu ban.
+- Isi feed baru ditulis ke disk setelah kernel menerimanya, sehingga file rusak tidak bisa membuat firewall gagal dimuat saat boot. Jika satu feed gagal diunduh, salinan terakhir yang berhasil tetap dipakai. Feed kosong atau halaman error ditolak.
+- Apply dan rollback mempertahankan auto-ban yang sedang aktif serta sisa waktu blokir manual.
+
+```
+fwctl blocklist status
+fwctl blocklist update
+fwctl blocklist add 203.0.113.9 -for 24h -comment "scanner"
+fwctl blocklist del 203.0.113.9/32
+fwctl blocklist unban 198.51.100.50
+```
+
+## VPN WireGuard
+
+Akses remote (HP, laptop) dan site-to-site. `wg0` menjadi zona tersendiri (default `vpn`), sehingga apa yang boleh diakses klien VPN diatur dengan rule biasa (`from: vpn`).
+
+```yaml
+wireguard:
+  enabled: true
+  listen_zones: [core]           # port UDP dibuka dari arah VyOS
+  addresses: [10.99.0.1/24]      # subnet tunnel
+  endpoint: 203.0.113.10:51820   # IP publik VyOS + port yang di-forward
+  allow_management: true         # panel & SSH bisa diakses lewat VPN
+```
+
+**Di VyOS** (VyOS memegang IP publik), teruskan port dan beri route ke subnet tunnel. Ganti `eth0` dengan interface WAN:
+
+```
+configure
+set nat destination rule 100 description 'WireGuard ke fwos'
+set nat destination rule 100 inbound-interface name 'eth0'
+set nat destination rule 100 protocol 'udp'
+set nat destination rule 100 destination port '51820'
+set nat destination rule 100 translation address '10.255.0.2'
+set protocols static route 10.99.0.0/24 next-hop '10.255.0.2'
+commit
+save
+```
+
+Untuk peer *full tunnel*, aturan source NAT di VyOS juga harus mencakup `10.99.0.0/24`, dan fwos butuh rule `from: vpn` ke `to: core`.
+
+**Menambah peer** di menu VPN: kunci dibuat otomatis, lalu config klien ditampilkan **sekali** sebagai QR code (untuk aplikasi WireGuard di HP) dan file `.conf`. Private key klien tidak disimpan di firewall. Bisa juga memakai public key milik sendiri. Peer aktif setelah diterapkan. Penambahan atau perubahan peer diterapkan dengan `wg syncconf`, sehingga peer lain tidak terputus. Tunnel hanya di-restart bila alamat, port atau jaringan site-to-site yang dihapus berubah.
+
+Klien memakai DNS dari `wireguard.client_dns` (default `system.dns`). Pastikan ada rule yang mengizinkan zona `vpn` ke DNS tersebut. Contoh config sudah menyertakan rule `vpndns` dan `vpnlan`.
+
+Kunci server dan preshared key disimpan di `/etc/fwos/wireguard/` (mode 0600), tidak di `config.yaml`, sehingga tidak muncul di editor YAML maupun diff. Status peer (online, handshake terakhir, trafik) bisa dilihat di menu VPN atau dengan `wg show`.
+
+## IDS / IPS (Suricata)
+
+Suricata 7 dengan rule ET Open, dikelola dari menu **IDS**.
+
+| Mode | Cara kerja | Efek |
+|---|---|---|
+| `ids` | af-packet, pasif di interface zona `ids.zones` | hanya alert |
+| `ips` | NFQUEUE inline untuk trafik forward yang masuk/keluar `ids.zones` | rule yang cocok dengan `ids.drop` memblokir, sisanya alert |
+
+```yaml
+ids:
+  enabled: true
+  mode: ips
+  zones: [core]
+  drop:
+    - group:emerging-malware.rules
+    - group:emerging-exploit.rules
+```
+
+**Kebutuhan:** Suricata 7.0.10 dengan ET Open (±54.000 rule aktif) terukur memakai ±650 MB RAM, memuncak ±900 MB saat rule dimuat ulang. Beri VM minimal 2 GB (nyaman 3 GB). Halaman IDS memberi peringatan bila RAM di bawah 2 GB. Start awal butuh ±35 detik; selama itu trafik tetap lewat (fail-open).
+
+Cara kerja dan pengaman:
+- Mode IPS memakai antrean **fail-open** (`queue flags bypass` + `nfq.fail-open`): bila Suricata mati, sedang restart, atau kewalahan, trafik tetap lewat tanpa pemeriksaan, bukan internet putus.
+- Chain IPS berjalan **setelah** filter firewall, jadi hanya trafik yang sudah diizinkan firewall yang diperiksa.
+- Config bawaan `/etc/suricata/suricata.yaml` tidak diubah. fwos hanya menulis override kecil (`--include /etc/fwos/suricata.yaml`) dan `HOME_NET` lewat `--set`. `HOME_NET` otomatis berisi subnet interface, route internal dan VPN, atau isi `ids.home_net`.
+- Rule diperbarui otomatis tiap `update_hours` (default 24 jam) dengan `suricata-update`, lalu dimuat ulang secara live (USR2) tanpa memutus trafik. Mengubah `ids.drop` atau mematikan signature cukup membangun ulang dari cache, tanpa mengunduh ulang.
+- Di tabel alert: **Matikan** menonaktifkan signature (untuk false positive), **Blokir sumber** memasukkan IP ke blocklist manual selama 24 jam.
+
+Saran: jalankan `mode: ids` beberapa hari, matikan signature yang false positive, baru pindah ke `ips`.
+
+## Perintah
+
+```
+fwctl validate              cek config kandidat
+fwctl render [-o dir]       tampilkan ruleset nftables / tulis semua file ke dir
+fwctl apply [-confirm 120]  terapkan dengan auto-rollback (0 = tanpa rollback)
+fwctl confirm               pertahankan apply terakhir
+fwctl rollback              kembali ke konfigurasi terakhir yang dikonfirmasi
+fwctl status                status pending
+fwctl passwd                set password admin web UI
+```
+
+## Format rule
+
+```yaml
+rules:
+  - id: cliout          # dibuat otomatis jika kosong
+    chain: forward      # forward = melewati firewall, input = ke firewall
+    from: dist          # zona masuk (kosong = semua)
+    to: core            # zona keluar (forward saja)
+    src: [clients]      # IP, CIDR, atau nama objek (kosong = any)
+    dst: []
+    proto: tcp          # any | tcp | udp | tcp_udp | icmp
+    ports: ["443", "8000-8100"]
+    action: accept      # accept | drop | reject
+    log: false
+    comment: teks bebas
+```
+
+Rule dievaluasi dari atas ke bawah. Rule yang mencakup IPv4 dan IPv6 sekaligus
+otomatis dipecah menjadi satu baris nftables per keluarga alamat.
+
+## Pengembangan
+
+```sh
+make test     # unit test + validasi ruleset dengan parser nft asli
+```
+
+## Roadmap
+
+- [x] Halaman edit interface & route di web UI (menu Jaringan)
+- [x] Viewer log drop real-time
+- [x] Grafik trafik per interface
+- [x] WireGuard untuk akses remote dan site-to-site
+- [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
+- [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
+- [x] ISO installer (Debian 13 netboot + preseed + wizard setup awal)
+- [ ] Image qcow2 siap pakai untuk Proxmox

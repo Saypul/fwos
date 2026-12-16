@@ -1,0 +1,94 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}
+<div class="page-head">
+  <div>
+    <h1>VPN WireGuard</h1>
+    <p class="muted">Akses remote ke jaringan Anda. Interface <code>wg0</code> adalah zona <span class="tag">{{$d.WG.Zone}}</span>; apa saja yang boleh diakses klien VPN diatur dengan rule biasa (<code>from: {{$d.WG.Zone}}</code>).</p>
+  </div>
+</div>
+
+{{if not $d.WG.Enabled}}
+<div class="card">
+  <h2>WireGuard belum aktif</h2>
+  <p>Tambahkan bagian berikut di <a href="/config">Konfigurasi</a>, lalu terapkan:</p>
+<pre class="snippet">wireguard:
+  enabled: true
+  listen_zones: [core]
+  addresses: [10.99.0.1/24]
+  endpoint: &lt;ip-publik-vyos&gt;:51820
+  allow_management: true</pre>
+</div>
+{{else}}
+
+{{if not $d.Running}}<p class="flash warn">WireGuard aktif di kandidat tapi belum diterapkan. Buka <a href="/apply">Terapkan</a>.</p>{{end}}
+{{if not $d.WG.Endpoint}}<p class="flash warn"><code>wireguard.endpoint</code> kosong: config klien akan berisi placeholder alamat publik VyOS yang harus diisi manual.</p>{{end}}
+
+<div class="stats">
+  <div class="card stat"><span class="muted">Endpoint</span><b class="mono-b">{{or $d.WG.Endpoint "-"}}</b><small>port {{$d.WG.ListenPort}}/udp dibuka di zona {{join $d.WG.ListenZones ", "}}</small></div>
+  <div class="card stat"><span class="muted">Subnet tunnel</span><b class="mono-b">{{join $d.WG.Addresses ", "}}</b><small>{{if $d.WG.AllowManagement}}panel &amp; SSH bisa diakses lewat VPN{{else}}panel tidak dibuka ke VPN{{end}}</small></div>
+  <div class="card stat"><span class="muted">Public key server</span><code class="key">{{$d.ServerPub}}</code></div>
+</div>
+
+<h2>Peer</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Nama</th><th>Alamat</th><th>Status</th><th>Handshake terakhir</th><th>Endpoint</th><th class="num">Terima</th><th class="num">Kirim</th><th></th></tr></thead>
+<tbody>
+{{range $d.Peers}}
+<tr class="{{if .Disabled}}off{{end}}">
+  <td><b>{{.Name}}</b>{{if .Comment}}<br><small class="muted">{{.Comment}}</small>{{end}}</td>
+  <td><code>{{.Address}}</code>{{range .Networks}}<br><code>{{.}}</code>{{end}}</td>
+  <td>{{if .Disabled}}<span class="tag">nonaktif</span>{{else if not .Running}}<span class="tag">belum diterapkan</span>{{else if .Status.Online}}<span class="pill ok">online</span>{{else}}<span class="pill">offline</span>{{end}}</td>
+  <td>{{when .Status.LastHandshake}}</td>
+  <td class="mono">{{or .Status.Endpoint "-"}}</td>
+  <td class="num">{{bytes .Status.Rx}}</td><td class="num">{{bytes .Status.Tx}}</td>
+  <td class="ops">
+    <form method="post" action="/wireguard/peers/{{.Name}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
+    <form method="post" action="/wireguard/peers/{{.Name}}/delete" data-confirm="Hapus peer {{.Name}}? Perangkat itu tidak akan bisa terhubung lagi."><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>
+  </td>
+</tr>
+{{else}}<tr><td colspan="8" class="muted">Belum ada peer.</td></tr>{{end}}
+</tbody></table></div>
+
+<form class="card form" method="post" action="/wireguard/peers/add">
+  <h2>Tambah peer</h2>
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <div class="grid">
+    <label>Nama <small class="muted">mis. hp-budi, laptop-kantor</small>
+      <input name="name" required pattern="[a-z][a-z0-9_\-]{0,30}" placeholder="hp-budi"></label>
+    <label>Kunci
+      <select name="mode" id="wg-mode">
+        <option value="generate">Buat otomatis (QR untuk HP)</option>
+        <option value="own">Pakai public key saya sendiri</option>
+      </select></label>
+    <label id="wg-own" hidden>Public key perangkat<input name="public_key" placeholder="44 karakter base64"></label>
+    <label>Keepalive dari server <small class="muted">detik, 0 = mati; isi 25 untuk peer site-to-site</small>
+      <input name="keepalive" type="number" min="0" max="3600" value="0"></label>
+    <label class="wide">Jaringan di belakang peer <small class="muted">opsional, untuk site-to-site, mis. 192.168.50.0/24</small>
+      <input name="networks" placeholder="kosongkan untuk HP/laptop"></label>
+    <label class="wide">Keterangan<input name="comment" maxlength="120"></label>
+  </div>
+  <div class="row">
+    <label class="check"><input type="checkbox" name="full_tunnel"> Semua trafik internet lewat VPN (full tunnel)</label>
+  </div>
+  <p class="muted">Klien memakai DNS <code>{{join $d.DNS ", "}}</code>; pastikan ada rule yang mengizinkan zona <code>{{$d.WG.Zone}}</code> ke DNS itu (port 53).</p>
+  <p class="muted">Alamat berikutnya: <code>{{$d.Next}}</code>. Tanpa full tunnel, klien hanya merutekan <code>{{$d.DefaultAllowed}}</code> ke VPN. Peer baru aktif setelah <a href="/apply">diterapkan</a>; peer lain tidak terputus.</p>
+  <div class="row"><button>Tambah peer</button></div>
+</form>
+
+<details class="card help">
+  <summary>Konfigurasi di VyOS (port forward &amp; route)</summary>
+  <p>VyOS memegang IP publik, jadi teruskan port WireGuard ke fwos dan beri route ke subnet tunnel. Ganti <code>eth0</code> dengan interface WAN VyOS:</p>
+<pre class="snippet">configure
+set nat destination rule 100 description 'WireGuard ke fwos'
+set nat destination rule 100 inbound-interface name 'eth0'
+set nat destination rule 100 protocol 'udp'
+set nat destination rule 100 destination port '{{$d.WG.ListenPort}}'
+set nat destination rule 100 translation address '10.255.0.2'
+{{range $d.TunnelNets}}set protocols static route {{.}} next-hop '10.255.0.2'
+{{end}}
+commit
+save</pre>
+  <p class="muted">Ganti <code>10.255.0.2</code> dengan IP fwos di sisi VyOS. Untuk peer full tunnel, pastikan aturan source NAT VyOS juga mencakup subnet tunnel, dan buat rule fwos <code>from: {{$d.WG.Zone}}</code> ke zona <code>core</code>.</p>
+</details>
+{{end}}
+{{end}}

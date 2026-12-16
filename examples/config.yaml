@@ -1,0 +1,133 @@
+# fwos example: routed firewall between VyOS (core) and MikroTik (distribution).
+#
+#   ISP ── VyOS (static WAN, NAT) ── vmbr1 ── [upstream] fwos [downstream] ── vmbr0 tag 100 ── MikroTik
+#
+# Adjust every address to your network before applying.
+
+system:
+  hostname: fwos
+  dns: [10.255.0.1]
+
+# Who may reach SSH / the web UI on the firewall itself.
+management:
+  allow: [10.10.0.0/24]
+  ssh: true
+  web_port: 8443
+
+interfaces:
+  - name: upstream
+    dev: ens18          # Proxmox net0 -> vmbr1 (internal bridge to VyOS)
+    zone: core
+    addresses: [10.255.0.2/30]
+  - name: downstream
+    dev: ens19          # Proxmox net1 -> vmbr0, VLAN tag set in Proxmox
+    zone: dist
+    addresses: [10.255.1.1/30]
+
+routes:
+  - { to: 0.0.0.0/0, via: 10.255.0.1 }      # default -> VyOS
+  - { to: 10.10.0.0/16, via: 10.255.1.2 }   # client networks behind MikroTik
+  - { to: 192.168.0.0/16, via: 10.255.1.2 }
+
+objects:
+  - name: clients
+    addresses: [10.10.0.0/16, 192.168.0.0/16]
+    comment: semua jaringan klien di belakang MikroTik
+  - name: admin
+    addresses: [10.10.0.0/24]
+  - name: bogons
+    addresses: [0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 240.0.0.0/4]
+
+rules:
+  - id: bogon
+    chain: forward
+    from: core
+    src: [bogons]
+    action: drop
+    comment: buang sumber bogon dari arah core
+  - id: cliout
+    chain: forward
+    from: dist
+    to: core
+    src: [clients]
+    action: accept
+    comment: klien boleh keluar ke internet
+  - id: mtkmgmt
+    chain: forward
+    from: dist
+    to: dist
+    src: [admin]
+    proto: tcp
+    ports: ["22", "8291"]
+    action: accept
+    comment: contoh - admin ke Winbox/SSH perangkat
+  - id: vpndns
+    chain: forward
+    from: vpn
+    to: core
+    dst: [10.255.0.1]
+    proto: tcp_udp
+    ports: ["53"]
+    action: accept
+    comment: klien VPN boleh pakai DNS VyOS
+  - id: vpnlan
+    chain: forward
+    from: vpn
+    to: dist
+    action: accept
+    comment: klien VPN boleh ke jaringan distribusi
+  - id: pingin
+    chain: forward
+    from: core
+    to: dist
+    proto: icmp
+    action: accept
+    log: true
+    comment: ping dari core ke distribusi
+
+# Blocklist: dropped in prerouting (before conntrack) for traffic arriving
+# from the listed zones. Your own subnets, internal routes and
+# management.allow are always exempt.
+blocklist:
+  zones: [core]          # internet-facing side (towards VyOS)
+  outbound: true         # also stop clients connecting to listed networks
+  update_hours: 6
+  feeds:
+    - name: spamhaus-drop
+      url: https://www.spamhaus.org/drop/drop_v4.json
+    - name: spamhaus-drop-v6
+      url: https://www.spamhaus.org/drop/drop_v6.json
+    # Larger list (includes bogons, DShield, Feodo):
+    # - name: firehol-level1
+    #   url: https://iplists.firehol.org/files/firehol_level1.netset
+  allow: []              # extra networks that must never be blocked
+  auto:
+    enabled: true
+    threshold: 20        # blocked new connections per minute before a ban
+    ban_minutes: 60
+
+# WireGuard VPN. VyOS holds the public IP, so forward UDP 51820 on VyOS to
+# 10.255.0.2 (see README). wg0 becomes its own zone, "vpn", for rules.
+wireguard:
+  enabled: true
+  zone: vpn
+  listen_port: 51820
+  listen_zones: [core]
+  addresses: [10.99.0.1/24]
+  endpoint: vpn.example.com:51820   # public IP/hostname of VyOS
+  allow_management: true            # SSH + web UI reachable through the tunnel
+  peers: []
+
+# Suricata IDS/IPS. With ET Open it uses ~650 MB RAM (~900 MB peak while
+# reloading rules), so give the VM at least 2 GB before enabling. ips mode inspects inline (NFQUEUE,
+# fail-open); ids mode only alerts.
+ids:
+  enabled: false
+  mode: ips
+  zones: [core]          # traffic to/from the internet side
+  threads: 1
+  update_hours: 24
+  drop:                  # rule groups that block in ips mode (others only alert)
+    - group:emerging-malware.rules
+    - group:emerging-exploit.rules
+    - group:emerging-coinminer.rules

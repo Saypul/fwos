@@ -1,0 +1,49 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make test
+
+  # A tag builds the release from source: binary tarball + installer ISO.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends xorriso cpio
+      - name: Build
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          make dist VERSION="$VERSION"
+          image/iso/build-iso.sh "$VERSION"
+          sha256sum "fwos-$VERSION.tar.gz" > "fwos-$VERSION.tar.gz.sha256"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          sed "s/@VERSION@/$VERSION/g" .github/release-notes.md > notes.md
+          gh release create "$GITHUB_REF_NAME" --title "fwos $VERSION" --notes-file notes.md \
+            dist/*.iso dist/*.iso.sha256 "fwos-$VERSION.tar.gz" "fwos-$VERSION.tar.gz.sha256"

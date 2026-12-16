@@ -1,0 +1,25 @@
+{{define "content"}}
+{{$d := .Data}}
+<h1>Peer {{$d.Peer.Name}} ditambahkan</h1>
+<p class="flash warn"><b>Simpan sekarang.</b> {{if $d.Own}}Config ini berisi preshared key yang tidak akan ditampilkan lagi.{{else}}Private key perangkat ini tidak disimpan di firewall dan tidak akan ditampilkan lagi.{{end}} Peer aktif setelah Anda <a href="/apply">menerapkan</a> perubahan.</p>
+{{if $d.NoEndpoint}}<p class="flash warn">Ganti <code>&lt;IP-PUBLIK-VYOS&gt;</code> di baris Endpoint dengan IP publik VyOS.</p>{{end}}
+<div class="peer-out">
+  {{with $d.QR}}
+  <div class="card qr-card">
+    <h2>Scan dengan aplikasi WireGuard</h2>
+    {{.}}
+    <p class="muted">Android/iOS: Tambah tunnel → Scan dari kode QR.</p>
+  </div>
+  {{end}}
+  <div class="card conf-card">
+    <h2>{{$d.Peer.Name}}.conf</h2>
+    <pre id="wg-conf" class="snippet">{{$d.Conf}}</pre>
+    <div class="row">
+      <button type="button" data-copy="wg-conf">Salin</button>
+      <button type="button" class="ghost" data-download="wg-conf" data-filename="{{$d.Peer.Name}}.conf">Unduh .conf</button>
+      <a class="btn ghost" href="/wireguard">Selesai</a>
+    </div>
+    {{if $d.Own}}<p class="muted">Isi <code>PrivateKey</code> dengan private key perangkat Anda sendiri.</p>{{end}}
+  </div>
+</div>
+{{end}}

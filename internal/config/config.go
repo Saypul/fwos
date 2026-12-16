@@ -1,0 +1,880 @@
+// Package config defines the fwos configuration model: a single YAML file
+// that is the source of truth for interfaces, routes and firewall policy.
+package config
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+type Config struct {
+	System     System      `yaml:"system"`
+	Management Management  `yaml:"management"`
+	Interfaces []Interface `yaml:"interfaces"`
+	Routes     []Route     `yaml:"routes,omitempty"`
+	Objects    []Object    `yaml:"objects,omitempty"`
+	Rules      []Rule      `yaml:"rules,omitempty"`
+	Blocklist  Blocklist   `yaml:"blocklist,omitempty"`
+	WireGuard  WireGuard   `yaml:"wireguard,omitempty"`
+	IDS        IDS         `yaml:"ids,omitempty"`
+}
+
+// IDS runs Suricata. In "ids" mode it listens passively (af-packet) on the
+// interfaces of Zones; in "ips" mode forwarded traffic entering or leaving
+// Zones is queued to it inline (NFQUEUE, fail-open).
+type IDS struct {
+	Enabled bool     `yaml:"enabled"`
+	Mode    string   `yaml:"mode,omitempty"` // ids | ips
+	Zones   []string `yaml:"zones,omitempty"`
+	// HomeNet overrides the computed $HOME_NET (interfaces, routes, VPN).
+	HomeNet     []string `yaml:"home_net,omitempty"`
+	Threads     int      `yaml:"threads,omitempty"` // NFQUEUE queues in ips mode
+	UpdateHours int      `yaml:"update_hours,omitempty"`
+	// Drop lists suricata-update matchers (sid, group:file.rules, re:text)
+	// whose rules block instead of only alerting in ips mode.
+	Drop []string `yaml:"drop,omitempty"`
+}
+
+// WGDevice is the kernel name of the WireGuard interface.
+const WGDevice = "wg0"
+
+// WireGuard is a road-warrior / site-to-site VPN server. Its interface
+// forms its own zone so access is controlled with ordinary rules.
+type WireGuard struct {
+	Enabled bool `yaml:"enabled"`
+	// Zone of the wg0 interface, usable in rules (from: vpn).
+	Zone       string   `yaml:"zone,omitempty"`
+	ListenPort int      `yaml:"listen_port,omitempty"`
+	Addresses  []string `yaml:"addresses,omitempty"` // server tunnel address(es), e.g. 10.99.0.1/24
+	// Zones the UDP listen port is opened on (the side VyOS forwards from).
+	ListenZones []string `yaml:"listen_zones,omitempty"`
+	// Endpoint clients dial: the public address of VyOS plus the forwarded port.
+	Endpoint string `yaml:"endpoint,omitempty"`
+	// ClientDNS and ClientAllowedIPs go into generated client configs.
+	ClientDNS        []string `yaml:"client_dns,omitempty"`
+	ClientAllowedIPs []string `yaml:"client_allowed_ips,omitempty"`
+	// AllowManagement opens SSH / the web UI to the tunnel.
+	AllowManagement bool     `yaml:"allow_management,omitempty"`
+	MTU             int      `yaml:"mtu,omitempty"`
+	Peers           []WGPeer `yaml:"peers,omitempty"`
+}
+
+type WGPeer struct {
+	Name      string `yaml:"name"`
+	PublicKey string `yaml:"public_key"`
+	// Address is the peer's tunnel IP (/32 or /128).
+	Address string `yaml:"address"`
+	// Networks behind the peer (site-to-site); routed into the tunnel.
+	Networks  []string `yaml:"networks,omitempty"`
+	Keepalive int      `yaml:"keepalive,omitempty"`
+	Disabled  bool     `yaml:"disabled,omitempty"`
+	Comment   string   `yaml:"comment,omitempty"`
+}
+
+// AllowedIPs returns what the server routes to this peer.
+func (p WGPeer) AllowedIPs() []string { return append([]string{p.Address}, p.Networks...) }
+
+// WGPrefixes returns the server tunnel prefixes (masked).
+func (w WireGuard) Prefixes() []netip.Prefix {
+	var out []netip.Prefix
+	for _, a := range w.Addresses {
+		if p, err := netip.ParsePrefix(a); err == nil {
+			out = append(out, p.Masked())
+		}
+	}
+	return out
+}
+
+// NextPeerAddress returns the first free host address in the first tunnel
+// prefix of the given family.
+func (w WireGuard) NextPeerAddress(v6 bool) (netip.Prefix, error) {
+	used := map[netip.Addr]bool{}
+	for _, a := range w.Addresses {
+		if p, err := netip.ParsePrefix(a); err == nil {
+			used[p.Addr()] = true
+		}
+	}
+	for _, peer := range w.Peers {
+		if p, err := ParsePrefix(peer.Address); err == nil {
+			used[p.Addr()] = true
+		}
+	}
+	for _, a := range w.Addresses {
+		p, err := netip.ParsePrefix(a)
+		if err != nil || p.Addr().Is6() != v6 {
+			continue
+		}
+		p = p.Masked()
+		for ip := p.Addr().Next(); p.Contains(ip); ip = ip.Next() {
+			if !used[ip] && !(ip.Is4() && !p.Contains(ip.Next())) { // skip v4 broadcast
+				return netip.PrefixFrom(ip, ip.BitLen()), nil
+			}
+		}
+		return netip.Prefix{}, fmt.Errorf("subnet %s penuh", p)
+	}
+	return netip.Prefix{}, errors.New("tidak ada subnet tunnel untuk keluarga alamat ini")
+}
+
+// Blocklist drops traffic from known-bad networks before conntrack.
+// Feeds and the scan auto-ban only watch Zones (the internet-facing side);
+// manual blocks apply everywhere.
+type Blocklist struct {
+	Zones       []string `yaml:"zones,omitempty"`
+	Outbound    bool     `yaml:"outbound,omitempty"`
+	Feeds       []Feed   `yaml:"feeds,omitempty"`
+	UpdateHours int      `yaml:"update_hours,omitempty"`
+	Allow       []string `yaml:"allow,omitempty"`
+	Auto        AutoBan  `yaml:"auto,omitempty"`
+}
+
+type Feed struct {
+	Name     string `yaml:"name"`
+	URL      string `yaml:"url"`
+	Disabled bool   `yaml:"disabled,omitempty"`
+}
+
+// AutoBan bans sources that keep hitting the default drop policy.
+type AutoBan struct {
+	Enabled    bool `yaml:"enabled"`
+	Threshold  int  `yaml:"threshold,omitempty"`   // blocked new connections per minute
+	BanMinutes int  `yaml:"ban_minutes,omitempty"` // how long a ban lasts
+}
+
+func (b Blocklist) Active() bool { return len(b.Zones) > 0 }
+
+type System struct {
+	Hostname string   `yaml:"hostname"`
+	DNS      []string `yaml:"dns,omitempty"`
+}
+
+// Management controls access to the firewall itself (SSH and web UI).
+// These accept rules are always rendered first so a bad user rule
+// cannot lock the administrator out.
+type Management struct {
+	Allow   []string `yaml:"allow"`
+	SSH     bool     `yaml:"ssh"`
+	WebPort int      `yaml:"web_port"`
+}
+
+type Interface struct {
+	Name      string   `yaml:"name"`
+	Dev       string   `yaml:"dev"`
+	VLAN      int      `yaml:"vlan,omitempty"`
+	Zone      string   `yaml:"zone"`
+	Addresses []string `yaml:"addresses"`
+	MTU       int      `yaml:"mtu,omitempty"`
+}
+
+// Device returns the kernel interface name, including the VLAN suffix.
+func (i Interface) Device() string {
+	if i.VLAN > 0 {
+		return fmt.Sprintf("%s.%d", i.Dev, i.VLAN)
+	}
+	return i.Dev
+}
+
+type Route struct {
+	To  string `yaml:"to"`
+	Via string `yaml:"via"`
+}
+
+// Object is a named group of addresses/prefixes that rules can reference.
+type Object struct {
+	Name      string   `yaml:"name"`
+	Addresses []string `yaml:"addresses"`
+	Comment   string   `yaml:"comment,omitempty"`
+}
+
+const (
+	ChainInput   = "input"
+	ChainForward = "forward"
+)
+
+type Rule struct {
+	ID       string   `yaml:"id"`
+	Chain    string   `yaml:"chain"`
+	From     string   `yaml:"from,omitempty"`
+	To       string   `yaml:"to,omitempty"`
+	Src      []string `yaml:"src,omitempty"`
+	Dst      []string `yaml:"dst,omitempty"`
+	Proto    string   `yaml:"proto,omitempty"`
+	Ports    []string `yaml:"ports,omitempty"`
+	Action   string   `yaml:"action"`
+	Log      bool     `yaml:"log,omitempty"`
+	Disabled bool     `yaml:"disabled,omitempty"`
+	Comment  string   `yaml:"comment,omitempty"`
+}
+
+var (
+	nameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,30}$`)
+	devRe  = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,15}$`)
+	idRe   = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
+	// Comments end up inside nft string literals; keep them plain.
+	commentRe = regexp.MustCompile(`^[^"\\\n\r]{0,120}$`)
+
+	Protos  = []string{"any", "tcp", "udp", "tcp_udp", "icmp"}
+	Actions = []string{"accept", "drop", "reject"}
+)
+
+func Load(path string) (*Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var c Config
+	if err := yaml.Unmarshal(b, &c); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	c.applyDefaults()
+	return &c, nil
+}
+
+// Save writes the config atomically (temp file + rename).
+func (c *Config) Save(path string) error {
+	b, err := yaml.Marshal(c)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.yaml")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+func (c *Config) applyDefaults() {
+	if c.Blocklist.UpdateHours == 0 {
+		c.Blocklist.UpdateHours = 6
+	}
+	if c.Blocklist.Auto.Threshold == 0 {
+		c.Blocklist.Auto.Threshold = 20
+	}
+	if c.Blocklist.Auto.BanMinutes == 0 {
+		c.Blocklist.Auto.BanMinutes = 60
+	}
+	if c.IDS.Mode == "" {
+		c.IDS.Mode = "ids"
+	}
+	if c.IDS.Threads == 0 {
+		c.IDS.Threads = 1
+	}
+	if c.IDS.UpdateHours == 0 {
+		c.IDS.UpdateHours = 24
+	}
+	if c.WireGuard.Zone == "" {
+		c.WireGuard.Zone = "vpn"
+	}
+	if c.WireGuard.ListenPort == 0 {
+		c.WireGuard.ListenPort = 51820
+	}
+	if c.Management.WebPort == 0 {
+		c.Management.WebPort = 8443
+	}
+	for i := range c.Rules {
+		if c.Rules[i].Proto == "" {
+			c.Rules[i].Proto = "any"
+		}
+		if c.Rules[i].ID == "" {
+			c.Rules[i].ID = NewID()
+		}
+	}
+}
+
+func NewID() string {
+	b := make([]byte, 4)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (c *Config) Zones() []string {
+	var zones []string
+	seen := map[string]bool{}
+	for _, i := range c.Interfaces {
+		if !seen[i.Zone] {
+			seen[i.Zone] = true
+			zones = append(zones, i.Zone)
+		}
+	}
+	if c.WireGuard.Enabled && !seen[c.WireGuard.Zone] {
+		zones = append(zones, c.WireGuard.Zone)
+	}
+	return zones
+}
+
+// ZoneDevices returns the kernel devices that belong to a zone.
+func (c *Config) ZoneDevices(zone string) []string {
+	var devs []string
+	for _, i := range c.Interfaces {
+		if i.Zone == zone {
+			devs = append(devs, i.Device())
+		}
+	}
+	if c.WireGuard.Enabled && c.WireGuard.Zone == zone {
+		devs = append(devs, WGDevice)
+	}
+	return devs
+}
+
+func (c *Config) Object(name string) *Object {
+	for i := range c.Objects {
+		if c.Objects[i].Name == name {
+			return &c.Objects[i]
+		}
+	}
+	return nil
+}
+
+func (c *Config) RuleIndex(id string) int {
+	for i, r := range c.Rules {
+		if r.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// ResolveAddrs expands object names into prefixes. Each entry is either an
+// IP, a CIDR prefix, or the name of an object.
+func (c *Config) ResolveAddrs(entries []string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, e := range entries {
+		if o := c.Object(e); o != nil {
+			for _, a := range o.Addresses {
+				p, err := ParsePrefix(a)
+				if err != nil {
+					return nil, fmt.Errorf("object %s: %w", o.Name, err)
+				}
+				out = append(out, p)
+			}
+			continue
+		}
+		p, err := ParsePrefix(e)
+		if err != nil {
+			return nil, fmt.Errorf("%q is neither an address nor a known object", e)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// ParsePrefix accepts "10.0.0.1" or "10.0.0.0/8" and returns a masked prefix.
+func ParsePrefix(s string) (netip.Prefix, error) {
+	s = strings.TrimSpace(s)
+	if strings.Contains(s, "/") {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return netip.Prefix{}, err
+		}
+		return p.Masked(), nil
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	return netip.PrefixFrom(a, a.BitLen()), nil
+}
+
+// Validate checks the whole config and returns every problem found.
+func (c *Config) Validate() error {
+	var errs []string
+	add := func(format string, a ...any) { errs = append(errs, fmt.Sprintf(format, a...)) }
+
+	if !devRe.MatchString(c.System.Hostname) {
+		add("system.hostname %q is invalid", c.System.Hostname)
+	}
+	for _, d := range c.System.DNS {
+		if _, err := netip.ParseAddr(d); err != nil {
+			add("system.dns %q is not an IP address", d)
+		}
+	}
+	if c.Management.WebPort < 1 || c.Management.WebPort > 65535 {
+		add("management.web_port %d out of range", c.Management.WebPort)
+	}
+	if len(c.Management.Allow) == 0 {
+		add("management.allow is empty: you would lock yourself out")
+	}
+	if _, err := c.ResolveAddrs(c.Management.Allow); err != nil {
+		add("management.allow: %v", err)
+	}
+
+	if len(c.Interfaces) == 0 {
+		add("no interfaces defined")
+	}
+	names, devs := map[string]bool{}, map[string]bool{}
+	for _, i := range c.Interfaces {
+		if !nameRe.MatchString(i.Name) {
+			add("interface name %q is invalid", i.Name)
+		}
+		if names[i.Name] {
+			add("interface %q defined twice", i.Name)
+		}
+		names[i.Name] = true
+		if !devRe.MatchString(i.Device()) {
+			add("interface %s: device %q is invalid", i.Name, i.Device())
+		}
+		if devs[i.Device()] {
+			add("device %q used twice", i.Device())
+		}
+		devs[i.Device()] = true
+		if i.VLAN < 0 || i.VLAN > 4094 {
+			add("interface %s: vlan %d out of range", i.Name, i.VLAN)
+		}
+		if !nameRe.MatchString(i.Zone) {
+			add("interface %s: zone %q is invalid", i.Name, i.Zone)
+		}
+		if i.MTU != 0 && (i.MTU < 576 || i.MTU > 9216) {
+			add("interface %s: mtu %d out of range", i.Name, i.MTU)
+		}
+		for _, a := range i.Addresses {
+			if _, err := netip.ParsePrefix(a); err != nil {
+				add("interface %s: address %q must be CIDR (e.g. 10.0.0.1/30)", i.Name, a)
+			}
+		}
+	}
+
+	dests := map[netip.Prefix]bool{}
+	for _, r := range c.Routes {
+		to, err := ParsePrefix(r.To)
+		if err != nil {
+			add("route to %q: %v", r.To, err)
+		} else if dests[to] {
+			add("route to %s defined twice", to)
+		}
+		dests[to] = true
+		if _, err := netip.ParseAddr(r.Via); err != nil {
+			add("route %s via %q: not an IP address", r.To, r.Via)
+		}
+	}
+
+	objs := map[string]bool{}
+	for _, o := range c.Objects {
+		if !nameRe.MatchString(o.Name) {
+			add("object name %q is invalid", o.Name)
+		}
+		if objs[o.Name] {
+			add("object %q defined twice", o.Name)
+		}
+		objs[o.Name] = true
+		if len(o.Addresses) == 0 {
+			add("object %s has no addresses", o.Name)
+		}
+		for _, a := range o.Addresses {
+			if _, err := ParsePrefix(a); err != nil {
+				add("object %s: %q: %v", o.Name, a, err)
+			}
+		}
+		if !commentRe.MatchString(o.Comment) {
+			add("object %s: comment contains forbidden characters", o.Name)
+		}
+	}
+
+	zones := map[string]bool{}
+	for _, z := range c.Zones() {
+		zones[z] = true
+	}
+	ids := map[string]bool{}
+	for n, r := range c.Rules {
+		where := fmt.Sprintf("rule #%d (%s)", n+1, r.ID)
+		if !idRe.MatchString(r.ID) || ids[r.ID] {
+			add("%s: id missing, invalid or duplicated", where)
+		}
+		ids[r.ID] = true
+		switch r.Chain {
+		case ChainInput:
+			if r.To != "" {
+				add("%s: input rules cannot have a destination zone", where)
+			}
+		case ChainForward:
+		default:
+			add("%s: chain must be input or forward", where)
+		}
+		if r.From != "" && !zones[r.From] {
+			add("%s: unknown zone %q", where, r.From)
+		}
+		if r.To != "" && !zones[r.To] {
+			add("%s: unknown zone %q", where, r.To)
+		}
+		if _, err := c.ResolveAddrs(r.Src); err != nil {
+			add("%s: src: %v", where, err)
+		}
+		if _, err := c.ResolveAddrs(r.Dst); err != nil {
+			add("%s: dst: %v", where, err)
+		}
+		if !contains(Protos, r.Proto) {
+			add("%s: proto must be one of %v", where, Protos)
+		}
+		if len(r.Ports) > 0 && !(r.Proto == "tcp" || r.Proto == "udp" || r.Proto == "tcp_udp") {
+			add("%s: ports need proto tcp, udp or tcp_udp", where)
+		}
+		for _, p := range r.Ports {
+			if err := validPort(p); err != nil {
+				add("%s: port %q: %v", where, p, err)
+			}
+		}
+		if !contains(Actions, r.Action) {
+			add("%s: action must be one of %v", where, Actions)
+		}
+		if !commentRe.MatchString(r.Comment) {
+			add("%s: comment contains forbidden characters", where)
+		}
+	}
+
+	bl := c.Blocklist
+	for _, z := range bl.Zones {
+		if !zones[z] {
+			add("blocklist.zones: unknown zone %q", z)
+		}
+	}
+	feeds := map[string]bool{}
+	for _, f := range bl.Feeds {
+		if !nameRe.MatchString(f.Name) || feeds[f.Name] {
+			add("blocklist feed name %q invalid or duplicated", f.Name)
+		}
+		feeds[f.Name] = true
+		if u, err := url.Parse(f.URL); err != nil || u.Scheme != "https" || u.Host == "" {
+			add("blocklist feed %s: url must be https://", f.Name)
+		}
+	}
+	if bl.UpdateHours < 1 || bl.UpdateHours > 168 {
+		add("blocklist.update_hours must be 1..168")
+	}
+	if _, err := c.ResolveAddrs(bl.Allow); err != nil {
+		add("blocklist.allow: %v", err)
+	}
+	if bl.Auto.Threshold < 5 || bl.Auto.Threshold > 10000 {
+		add("blocklist.auto.threshold must be 5..10000")
+	}
+	if bl.Auto.BanMinutes < 1 || bl.Auto.BanMinutes > 7*24*60 {
+		add("blocklist.auto.ban_minutes must be 1..10080")
+	}
+	if !bl.Active() && (len(bl.Feeds) > 0 || bl.Auto.Enabled) {
+		add("blocklist: feeds/auto need at least one zone in blocklist.zones")
+	}
+	c.validateWireGuard(add, zones)
+	c.validateIDS(add, zones)
+
+	if len(errs) > 0 {
+		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
+	}
+	return nil
+}
+
+func validPort(s string) error {
+	lo, hi, isRange := strings.Cut(s, "-")
+	a, err := strconv.Atoi(lo)
+	if err != nil || a < 1 || a > 65535 {
+		return fmt.Errorf("not a port number")
+	}
+	if isRange {
+		b, err := strconv.Atoi(hi)
+		if err != nil || b < 1 || b > 65535 || b <= a {
+			return fmt.Errorf("bad range")
+		}
+	}
+	return nil
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// SafeAddrs are networks the blocklist must never drop: the firewall's own
+// subnets, internal routes, management sources and blocklist.allow.
+func (c *Config) SafeAddrs() []netip.Prefix {
+	var out []netip.Prefix
+	for _, i := range c.Interfaces {
+		for _, a := range i.Addresses {
+			if p, err := netip.ParsePrefix(a); err == nil {
+				out = append(out, p.Masked())
+			}
+		}
+	}
+	for _, r := range c.Routes {
+		if p, err := ParsePrefix(r.To); err == nil && p.Bits() > 0 {
+			out = append(out, p)
+		}
+	}
+	if c.WireGuard.Enabled {
+		out = append(out, c.WireGuard.Prefixes()...)
+		for _, p := range c.WireGuard.Peers {
+			for _, a := range p.Networks {
+				if q, err := ParsePrefix(a); err == nil {
+					out = append(out, q)
+				}
+			}
+		}
+	}
+	m, _ := c.ResolveAddrs(c.Management.Allow)
+	a, _ := c.ResolveAddrs(c.Blocklist.Allow)
+	return append(append(out, m...), a...)
+}
+
+// ValidKey reports whether s is a base64 WireGuard key (32 bytes).
+func ValidKey(s string) bool {
+	b, err := base64.StdEncoding.DecodeString(s)
+	return err == nil && len(b) == 32
+}
+
+func (c *Config) validateWireGuard(add func(string, ...any), zones map[string]bool) {
+	w := c.WireGuard
+	if !w.Enabled {
+		return
+	}
+	for _, i := range c.Interfaces {
+		if i.Zone == w.Zone {
+			add("wireguard.zone %q is already used by interface %s; give the VPN its own zone", w.Zone, i.Name)
+		}
+		if i.Device() == WGDevice {
+			add("interface %s uses device name %s, reserved for WireGuard", i.Name, WGDevice)
+		}
+	}
+	if !nameRe.MatchString(w.Zone) {
+		add("wireguard.zone %q is invalid", w.Zone)
+	}
+	if w.ListenPort < 1 || w.ListenPort > 65535 {
+		add("wireguard.listen_port out of range")
+	}
+	if len(w.Addresses) == 0 {
+		add("wireguard.addresses is empty (e.g. 10.99.0.1/24)")
+	}
+	tunnels := w.Prefixes()
+	for _, a := range w.Addresses {
+		p, err := netip.ParsePrefix(a)
+		if err != nil || p.Bits() == p.Addr().BitLen() {
+			add("wireguard.addresses %q must be CIDR with room for peers (e.g. 10.99.0.1/24)", a)
+		}
+	}
+	if len(w.ListenZones) == 0 {
+		add("wireguard.listen_zones is empty: no zone would accept the VPN port")
+	}
+	for _, z := range w.ListenZones {
+		if !zones[z] || z == w.Zone {
+			add("wireguard.listen_zones: unknown zone %q", z)
+		}
+	}
+	if w.Endpoint != "" {
+		host, port, err := net.SplitHostPort(w.Endpoint)
+		if err != nil || host == "" || validPort(port) != nil || strings.ContainsAny(host, " \"\\\n/") {
+			add("wireguard.endpoint must be host:port (e.g. vpn.example.com:51820)")
+		}
+	}
+	for _, d := range w.ClientDNS {
+		if _, err := netip.ParseAddr(d); err != nil {
+			add("wireguard.client_dns %q is not an IP address", d)
+		}
+	}
+	for _, a := range w.ClientAllowedIPs {
+		if _, err := ParsePrefix(a); err != nil {
+			add("wireguard.client_allowed_ips %q: %v", a, err)
+		}
+	}
+	if w.MTU != 0 && (w.MTU < 1280 || w.MTU > 1500) {
+		add("wireguard.mtu must be 1280..1500")
+	}
+
+	names, keys, addrs := map[string]bool{}, map[string]bool{}, map[netip.Addr]bool{}
+	for _, t := range w.Addresses {
+		if p, err := netip.ParsePrefix(t); err == nil {
+			addrs[p.Addr()] = true
+		}
+	}
+	for _, p := range w.Peers {
+		where := "wireguard peer " + p.Name
+		if !nameRe.MatchString(p.Name) || names[p.Name] {
+			add("%s: name invalid or duplicated", where)
+		}
+		names[p.Name] = true
+		if !ValidKey(p.PublicKey) || keys[p.PublicKey] {
+			add("%s: public_key must be a unique 32-byte base64 key", where)
+		}
+		keys[p.PublicKey] = true
+		a, err := ParsePrefix(p.Address)
+		inside := false
+		for _, t := range tunnels {
+			inside = inside || (err == nil && t.Contains(a.Addr()))
+		}
+		switch {
+		case err != nil || a.Bits() != a.Addr().BitLen():
+			add("%s: address must be a single IP (e.g. 10.99.0.2/32)", where)
+		case !inside:
+			add("%s: address %s is outside the tunnel subnet", where, a)
+		case addrs[a.Addr()]:
+			add("%s: address %s already in use", where, a.Addr())
+		}
+		if err == nil {
+			addrs[a.Addr()] = true
+		}
+		for _, n := range p.Networks {
+			q, err := ParsePrefix(n)
+			if err != nil || q.Bits() == 0 {
+				add("%s: network %q invalid (default routes are not allowed)", where, n)
+			}
+		}
+		if p.Keepalive < 0 || p.Keepalive > 3600 {
+			add("%s: keepalive must be 0..3600", where)
+		}
+		if !commentRe.MatchString(p.Comment) {
+			add("%s: comment contains forbidden characters", where)
+		}
+	}
+}
+
+// ZoneRefs lists what refers to a zone besides interfaces, for messages.
+func (c *Config) ZoneRefs(zone string) []string {
+	var refs []string
+	for _, r := range c.Rules {
+		if r.From == zone || r.To == zone {
+			refs = append(refs, "rule "+r.ID)
+		}
+	}
+	if slices.Contains(c.Blocklist.Zones, zone) {
+		refs = append(refs, "blocklist.zones")
+	}
+	if slices.Contains(c.WireGuard.ListenZones, zone) {
+		refs = append(refs, "wireguard.listen_zones")
+	}
+	return refs
+}
+
+// RenameZone replaces every reference to a zone (interfaces, rules,
+// blocklist and WireGuard listen zones).
+func (c *Config) RenameZone(old, new string) {
+	for i := range c.Interfaces {
+		if c.Interfaces[i].Zone == old {
+			c.Interfaces[i].Zone = new
+		}
+	}
+	for i := range c.Rules {
+		if c.Rules[i].From == old {
+			c.Rules[i].From = new
+		}
+		if c.Rules[i].To == old {
+			c.Rules[i].To = new
+		}
+	}
+	for i, z := range c.Blocklist.Zones {
+		if z == old {
+			c.Blocklist.Zones[i] = new
+		}
+	}
+	for i, z := range c.WireGuard.ListenZones {
+		if z == old {
+			c.WireGuard.ListenZones[i] = new
+		}
+	}
+}
+
+// InterfaceFor returns the interface whose subnet contains addr.
+func (c *Config) InterfaceFor(addr netip.Addr) *Interface {
+	for i := range c.Interfaces {
+		for _, a := range c.Interfaces[i].Addresses {
+			if p, err := netip.ParsePrefix(a); err == nil && p.Masked().Contains(addr) {
+				return &c.Interfaces[i]
+			}
+		}
+	}
+	return nil
+}
+
+var dropRe = regexp.MustCompile(`^([0-9]{1,10}|group:[A-Za-z0-9_.-]+|re:[^\n\r#]{1,100})$`)
+
+func (c *Config) validateIDS(add func(string, ...any), zones map[string]bool) {
+	d := c.IDS
+	if !d.Enabled {
+		return
+	}
+	if d.Mode != "ids" && d.Mode != "ips" {
+		add("ids.mode must be ids or ips")
+	}
+	if len(d.Zones) == 0 {
+		add("ids.zones is empty: nothing would be inspected")
+	}
+	for _, z := range d.Zones {
+		if !zones[z] {
+			add("ids.zones: unknown zone %q", z)
+		}
+		if d.Mode == "ids" && c.WireGuard.Enabled && z == c.WireGuard.Zone {
+			add("ids.zones: zone %q is WireGuard; passive ids mode can only listen on ethernet interfaces", z)
+		}
+	}
+	if _, err := c.ResolveAddrs(d.HomeNet); err != nil {
+		add("ids.home_net: %v", err)
+	}
+	if d.Threads < 1 || d.Threads > 16 {
+		add("ids.threads must be 1..16")
+	}
+	if d.UpdateHours < 1 || d.UpdateHours > 168 {
+		add("ids.update_hours must be 1..168")
+	}
+	for _, m := range d.Drop {
+		if !dropRe.MatchString(strings.TrimSpace(m)) {
+			add("ids.drop %q: use a SID, group:<file>.rules or re:<text>", m)
+		}
+	}
+	if d.Mode == "ids" && len(d.Drop) > 0 {
+		add("ids.drop only works in ips mode")
+	}
+}
+
+// IDSHomeNet is $HOME_NET: ids.home_net, or every network the firewall
+// itself serves (interface subnets, internal routes, the VPN).
+func (c *Config) IDSHomeNet() []netip.Prefix {
+	if len(c.IDS.HomeNet) > 0 {
+		h, _ := c.ResolveAddrs(c.IDS.HomeNet)
+		return h
+	}
+	var out []netip.Prefix
+	for _, i := range c.Interfaces {
+		for _, a := range i.Addresses {
+			if p, err := netip.ParsePrefix(a); err == nil {
+				out = append(out, p.Masked())
+			}
+		}
+	}
+	for _, r := range c.Routes {
+		if p, err := ParsePrefix(r.To); err == nil && p.Bits() > 0 {
+			out = append(out, p)
+		}
+	}
+	if c.WireGuard.Enabled {
+		out = append(out, c.WireGuard.Prefixes()...)
+		for _, p := range c.WireGuard.Peers {
+			for _, n := range p.Networks {
+				if q, err := ParsePrefix(n); err == nil {
+					out = append(out, q)
+				}
+			}
+		}
+	}
+	return out
+}

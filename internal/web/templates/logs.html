@@ -1,0 +1,30 @@
+{{define "content"}}
+<script src="/static/logs.js" defer></script>
+<div class="page-head">
+  <div>
+    <h1>Log firewall</h1>
+    <p class="muted">Paket yang di-drop oleh kebijakan default, ditambah rule yang mengaktifkan opsi <i>log</i>. Dari log kernel (journald), dibatasi 10 entri/detik.</p>
+  </div>
+  <span id="live" class="live"><span class="dot"></span> <span id="live-text">Menghubungkan…</span></span>
+</div>
+
+<div class="filters">
+  <input id="q" type="search" placeholder="Cari IP, port, interface atau rule…" aria-label="Cari">
+  <select id="f-action" aria-label="Aksi"><option value="">Semua aksi</option><option>drop</option><option>reject</option><option>accept</option><option>ban</option></select>
+  <select id="f-chain" aria-label="Chain"><option value="">Semua chain</option><option>forward</option><option>input</option><option>blocklist</option></select>
+  <button type="button" id="pause" class="ghost">Jeda</button>
+  <button type="button" id="clear" class="ghost">Bersihkan</button>
+</div>
+
+<div class="tops">
+  <div class="card"><h2>Sumber teratas</h2><ol id="top-src" class="barlist"></ol></div>
+  <div class="card"><h2>Port tujuan teratas</h2><ol id="top-dpt" class="barlist"></ol></div>
+  <div class="card"><h2>Rule teratas</h2><ol id="top-rule" class="barlist"></ol></div>
+</div>
+
+<p class="muted" id="count"></p>
+<div class="table-wrap scroll"><table class="logs">
+<thead><tr><th>Waktu</th><th>Chain</th><th>Rule</th><th>Aksi</th><th>In → Out</th><th>Sumber</th><th>Tujuan</th><th>Proto</th><th class="num">Len</th><th></th></tr></thead>
+<tbody id="log-body"></tbody>
+</table></div>
+{{end}}

@@ -1,0 +1,67 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}
+<script src="/static/ids.js" defer></script>
+<div class="page-head">
+  <div>
+    <h1>IDS / IPS</h1>
+    <p class="muted">Suricata dengan rule ET Open. Mode <b>ids</b> hanya memberi alert; mode <b>ips</b> memeriksa trafik inline dan memblokir rule yang dijadikan <i>drop</i>. Antrean bersifat fail-open: jika Suricata mati atau kewalahan, trafik tetap lewat.</p>
+  </div>
+  {{if $d.IDS.Enabled}}<span id="live" class="live"><span class="dot"></span> <span id="live-text">Menghubungkan…</span></span>{{end}}
+</div>
+
+{{if not $d.IDS.Enabled}}
+<div class="card">
+  <h2>IDS belum aktif</h2>
+  <p>Suricata dengan ET Open (±54.000 rule) memakai sekitar <b>650 MB RAM, puncak ±900 MB saat update rule</b>. VM ini punya {{if $d.MemMB}}<b>{{$d.MemMB}} MB</b>{{else}}RAM yang tidak terbaca{{end}}{{if $d.LowMem}}, <b>naikkan dulu ke minimal 2 GB (nyaman 3 GB)</b> di Proxmox{{end}}. Lalu set di <a href="/config">Konfigurasi</a> dan terapkan:</p>
+<pre class="snippet">ids:
+  enabled: true
+  mode: ips            # atau ids (hanya alert)
+  zones: [core]        # trafik dari/ke sisi internet
+  drop:
+    - group:emerging-malware.rules
+    - group:emerging-exploit.rules</pre>
+  <p class="muted">Saran: mulai dengan <code>mode: ids</code> selama beberapa hari, matikan signature yang ternyata false positive, baru pindah ke <code>ips</code>.</p>
+</div>
+{{else}}
+
+{{if $d.LowMem}}<p class="flash warn">RAM VM hanya {{$d.MemMB}} MB. Suricata dengan ET Open memakai ±650 MB dan memuncak ±900 MB saat update rule; naikkan RAM VM ke minimal 2 GB agar tidak kehabisan memori.</p>{{end}}
+{{with $d.Status.LastError}}<pre class="flash err">Update rule terakhir gagal: {{.}}</pre>{{end}}
+
+<div class="stats">
+  <div class="card stat"><span class="muted">Engine</span><b>{{if $d.Status.Active}}<span class="pill ok">aktif</span>{{else}}<span class="pill bad">mati</span>{{end}}</b><small>mode {{$d.IDS.Mode}} · zona {{join $d.IDS.Zones ", "}}</small></div>
+  <div class="card stat"><span class="muted">Rule</span><b>{{$d.Status.Rules}}</b><small>{{if eq $d.IDS.Mode "ips"}}{{$d.Status.DropRules}} memblokir · {{end}}{{if $d.Status.Building}}sedang dibangun…{{else}}update {{when $d.Status.LastUpdate}}{{end}}</small></div>
+  <div class="card stat"><span class="muted">Paket diperiksa</span><b id="st-pkts">-</b><small id="st-drops">&nbsp;</small></div>
+  <div class="card stat"><span class="muted">Alert</span><b id="st-alerts">-</b><small id="st-blocked">{{if eq $d.IDS.Mode "ips"}}{{$d.Blocked.Packets}} paket lewat antrean IPS{{else}}&nbsp;{{end}}</small></div>
+</div>
+
+<div class="section-head">
+  <h2>Alert</h2>
+  <form method="post" action="/ids/update"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost" {{if $d.Status.Building}}disabled{{end}}>Perbarui rule sekarang</button></form>
+</div>
+<div class="filters">
+  <input id="q" type="search" placeholder="Cari signature, IP, port, SID…" aria-label="Cari">
+  <select id="f-sev" aria-label="Tingkat"><option value="">Semua tingkat</option><option value="1">Tinggi</option><option value="2">Sedang</option><option value="3">Rendah</option></select>
+  <select id="f-action" aria-label="Aksi"><option value="">Semua aksi</option><option value="blocked">Diblokir</option><option value="allowed">Hanya alert</option></select>
+</div>
+<div class="tops">
+  <div class="card"><h2>Signature teratas</h2><ol id="top-sig" class="barlist wide-label"></ol></div>
+  <div class="card"><h2>Sumber teratas</h2><ol id="top-src" class="barlist"></ol></div>
+</div>
+<p class="muted" id="count"></p>
+<div class="table-wrap scroll"><table class="logs">
+<thead><tr><th>Waktu</th><th>Tingkat</th><th>Signature</th><th>Sumber</th><th>Tujuan</th><th>Proto</th><th>Aksi</th><th></th></tr></thead>
+<tbody id="alert-body"></tbody>
+</table></div>
+
+<h2>Signature yang dimatikan</h2>
+<p class="muted">Dimatikan dari tabel alert (tombol <i>Matikan</i>), misalnya karena false positive. Rule dibangun ulang otomatis tanpa mengunduh ulang.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>SID</th><th>Catatan</th><th>Dimatikan</th><th></th></tr></thead>
+<tbody>
+{{range $d.Status.Disabled}}
+<tr><td><code>{{.SID}}</code></td><td>{{.Note}}</td><td>{{when .Added}}</td>
+<td class="ops"><form method="post" action="/ids/enable"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="sid" value="{{.SID}}"><button class="ghost">Aktifkan lagi</button></form></td></tr>
+{{else}}<tr><td colspan="4" class="muted">Belum ada.</td></tr>{{end}}
+</tbody></table></div>
+{{end}}
+{{end}}

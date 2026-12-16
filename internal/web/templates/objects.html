@@ -1,0 +1,35 @@
+{{define "content"}}
+{{$csrf := .CSRF}}
+<h1>Objek alamat</h1>
+<p class="muted">Kelompok IP/CIDR yang bisa dipakai di rule sebagai sumber atau tujuan.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Nama</th><th>Alamat</th><th>Keterangan</th><th></th></tr></thead>
+<tbody>
+{{range .Cfg.Objects}}
+<tr>
+  <td><b>{{.Name}}</b></td>
+  <td>{{range .Addresses}}<code>{{.}}</code> {{end}}</td>
+  <td>{{.Comment}}</td>
+  <td class="ops">
+    <a class="btn ghost" href="/objects?edit={{.Name}}#form">Edit</a>
+    <form method="post" action="/objects/{{.Name}}/delete" data-confirm="Hapus objek {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>
+  </td>
+</tr>
+{{else}}<tr><td colspan="4" class="muted">Belum ada objek.</td></tr>{{end}}
+</tbody></table></div>
+
+{{with .Data.Edit}}
+<form id="form" class="card form" method="post" action="/objects/save">
+  <h2>{{if .Name}}Edit {{.Name}}{{else}}Tambah objek{{end}}</h2>
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <div class="grid">
+    <label>Nama <small class="muted">huruf kecil, angka, - _</small>
+      <input name="name" value="{{.Name}}" required pattern="[a-z][a-z0-9_\-]{0,30}" {{if .Name}}readonly{{end}}></label>
+    <label class="wide">Alamat <small class="muted">satu per baris atau pisahkan koma</small>
+      <textarea name="addresses" rows="4" required>{{join .Addresses "\n"}}</textarea></label>
+    <label class="wide">Keterangan<input name="comment" value="{{.Comment}}" maxlength="120"></label>
+  </div>
+  <div class="row"><button>Simpan</button>{{if .Name}}<a class="btn ghost" href="/objects">Batal</a>{{end}}</div>
+</form>
+{{end}}
+{{end}}

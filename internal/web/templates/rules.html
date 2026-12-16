@@ -1,0 +1,75 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$cnt := .Data.Counters}}
+<h1>Firewall rules</h1>
+<p class="muted">Dievaluasi dari atas ke bawah; rule pertama yang cocok menang. Trafik yang tidak cocok dengan rule mana pun di-drop.</p>
+
+<div class="table-wrap"><table class="rules">
+<thead><tr><th>#</th><th>Chain</th><th>Dari → Ke</th><th>Sumber</th><th>Tujuan</th><th>Layanan</th><th>Aksi</th><th class="num">Hit</th><th>Keterangan</th><th></th></tr></thead>
+<tbody>
+{{range $i, $r := .Cfg.Rules}}
+<tr class="{{if $r.Disabled}}off{{end}}">
+  <td>{{inc $i}}</td>
+  <td>{{$r.Chain}}</td>
+  <td>{{or $r.From "*"}}{{if eq $r.Chain "forward"}} → {{or $r.To "*"}}{{else}} → <i>firewall</i>{{end}}</td>
+  <td>{{if $r.Src}}{{join $r.Src ", "}}{{else}}<span class="muted">any</span>{{end}}</td>
+  <td>{{if $r.Dst}}{{join $r.Dst ", "}}{{else}}<span class="muted">any</span>{{end}}</td>
+  <td>{{$r.Proto}}{{if $r.Ports}} / {{join $r.Ports ","}}{{end}}</td>
+  <td><span class="pill {{$r.Action}}">{{$r.Action}}</span>{{if $r.Log}} <span class="tag">log</span>{{end}}</td>
+  <td class="num">{{with index $cnt $r.ID}}{{.Packets}}{{else}}-{{end}}</td>
+  <td>{{$r.Comment}}</td>
+  <td class="ops">
+    <a class="btn ghost" href="/rules?edit={{$r.ID}}#form">Edit</a>
+    <form method="post" action="/rules/{{$r.ID}}/up"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost" title="Naik">↑</button></form>
+    <form method="post" action="/rules/{{$r.ID}}/down"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost" title="Turun">↓</button></form>
+    <form method="post" action="/rules/{{$r.ID}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">{{if $r.Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
+    <form method="post" action="/rules/{{$r.ID}}/delete" data-confirm="Hapus rule ini?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>
+  </td>
+</tr>
+{{else}}
+<tr><td colspan="10" class="muted">Belum ada rule, semua trafik forward di-drop.</td></tr>
+{{end}}
+</tbody></table></div>
+
+{{with .Data.Edit}}
+<form id="form" class="card form" method="post" action="/rules/save">
+  <h2>{{if .ID}}Edit rule {{.ID}}{{else}}Tambah rule{{end}}</h2>
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <input type="hidden" name="id" value="{{.ID}}">
+  <div class="grid">
+    <label>Chain
+      <select name="chain">
+        <option value="forward" {{if eq .Chain "forward"}}selected{{end}}>forward (melewati firewall)</option>
+        <option value="input" {{if eq .Chain "input"}}selected{{end}}>input (ke firewall sendiri)</option>
+      </select></label>
+    <label>Dari zona
+      <select name="from"><option value="">* (semua)</option>
+        {{$f := .From}}{{range $.Data.Zones}}<option {{if eq . $f}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <label>Ke zona <small class="muted">(forward saja)</small>
+      <select name="to"><option value="">* (semua)</option>
+        {{$t := .To}}{{range $.Data.Zones}}<option {{if eq . $t}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <label>Sumber <small class="muted">IP, CIDR atau nama objek</small>
+      <input name="src" value="{{join .Src ", "}}" placeholder="kosong = any" list="objs"></label>
+    <label>Tujuan
+      <input name="dst" value="{{join .Dst ", "}}" placeholder="kosong = any" list="objs"></label>
+    <label>Protokol
+      <select name="proto">{{$p := .Proto}}{{range $.Data.Protos}}<option {{if eq . $p}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <label>Port tujuan <small class="muted">mis. 80, 443, 1000-2000</small>
+      <input name="ports" value="{{join .Ports ", "}}"></label>
+    <label>Aksi
+      <select name="action">{{$a := .Action}}{{range $.Data.Actions}}<option {{if eq . $a}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <label class="wide">Keterangan<input name="comment" value="{{.Comment}}" maxlength="120"></label>
+  </div>
+  <div class="row">
+    <label class="check"><input type="checkbox" name="log" {{if .Log}}checked{{end}}> Log paket yang cocok</label>
+    <label class="check"><input type="checkbox" name="disabled" {{if .Disabled}}checked{{end}}> Nonaktif</label>
+    {{if not .ID}}<label class="check"><input type="radio" name="position" value="bottom" checked> Taruh di bawah</label>
+    <label class="check"><input type="radio" name="position" value="top"> Taruh di atas</label>{{end}}
+  </div>
+  <div class="row">
+    <button>Simpan</button>
+    {{if .ID}}<a class="btn ghost" href="/rules">Batal</a>{{end}}
+  </div>
+</form>
+{{end}}
+<datalist id="objs">{{range .Cfg.Objects}}<option value="{{.Name}}">{{end}}</datalist>
+{{end}}

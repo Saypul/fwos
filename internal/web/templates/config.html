@@ -1,0 +1,9 @@
+{{define "content"}}
+<h1>Konfigurasi (YAML)</h1>
+<p class="muted">Interface, routing, DNS dan akses manajemen. Disimpan ke kandidat setelah lolos validasi; belum aktif sampai diterapkan.</p>
+<form class="card form" method="post" action="/config">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <textarea name="yaml" class="code" rows="32" spellcheck="false">{{.Data}}</textarea>
+  <div class="row"><button>Validasi &amp; simpan</button></div>
+</form>
+{{end}}

@@ -1,0 +1,30 @@
+{{define "content"}}
+<h1>Dashboard</h1>
+<div class="stats">
+  <div class="card stat"><span class="muted">Uptime</span><b>{{or .Data.Uptime "-"}}</b></div>
+  <div class="card stat"><span class="muted">Jumlah rule</span><b>{{len .Cfg.Rules}}</b></div>
+  <div class="card stat"><span class="muted">Drop (forward)</span><b>{{.Data.DropFwd.Packets}}</b><small>{{bytes .Data.DropFwd.Bytes}}</small></div>
+  <div class="card stat"><span class="muted">Drop (ke firewall)</span><b>{{.Data.DropIn.Packets}}</b><small>{{bytes .Data.DropIn.Bytes}}</small></div>
+</div>
+
+<h2>Interface</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Nama</th><th>Device</th><th>Zona</th><th>Status</th><th>Alamat</th><th class="num">RX</th><th class="num">TX</th></tr></thead>
+<tbody>
+{{range .Data.Interfaces}}
+<tr>
+  <td>{{.Name}}</td><td><code>{{.Device}}</code></td><td><span class="tag">{{.Zone}}</span></td>
+  <td>{{if .Status.Up}}<span class="pill ok">up</span>{{else}}<span class="pill bad">down</span>{{end}}</td>
+  <td>{{range .Status.Addresses}}<code>{{.}}</code> {{else}}<span class="muted">{{join .Addresses ", "}} (belum aktif)</span>{{end}}</td>
+  <td class="num">{{bytes .Status.RxBytes}}</td><td class="num">{{bytes .Status.TxBytes}}</td>
+</tr>
+{{end}}
+</tbody></table></div>
+
+<h2>Routing statis</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Tujuan</th><th>Gateway</th></tr></thead>
+<tbody>{{range .Cfg.Routes}}<tr><td><code>{{.To}}</code></td><td><code>{{.Via}}</code></td></tr>{{else}}<tr><td colspan="2" class="muted">Tidak ada</td></tr>{{end}}</tbody>
+</table></div>
+<p class="muted">Interface dan routing diubah di menu <a href="/network">Jaringan</a>; akses manajemen lewat <a href="/config">Konfigurasi</a>.</p>
+{{end}}

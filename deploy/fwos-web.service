@@ -1,0 +1,14 @@
+[Unit]
+Description=fwos web UI
+After=network-online.target fwos-firewall.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/fwctl serve
+Restart=on-failure
+RestartSec=3
+PrivateTmp=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

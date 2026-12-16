@@ -1,0 +1,14 @@
+{{define "content"}}
+<script src="/static/traffic.js" defer></script>
+<div class="page-head">
+  <div>
+    <h1>Trafik interface</h1>
+    <p class="muted">Throughput per interface dalam bit per detik. Sampel tiap 5 detik; rentang 24 jam dirata-rata per menit.</p>
+  </div>
+  <div class="seg" role="group" aria-label="Rentang waktu">
+    <button type="button" data-range="1h" aria-pressed="true">1 jam</button>
+    <button type="button" data-range="24h" aria-pressed="false">24 jam</button>
+  </div>
+</div>
+<div id="charts" class="charts"><p class="muted">Memuat…</p></div>
+{{end}}

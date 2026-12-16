@@ -1,0 +1,24 @@
+[Unit]
+Description=fwos first-boot setup wizard
+Documentation=file:///usr/share/doc/fwos/README.md
+# Only until the first successful apply.
+ConditionPathExists=!/etc/fwos/running.yaml
+After=fwos-firewall.service systemd-user-sessions.service
+Before=getty@tty1.service
+Conflicts=getty@tty1.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/fwctl setup
+# Give tty1 back to a normal login prompt when the wizard ends or is aborted.
+ExecStopPost=/bin/systemctl --no-block start getty@tty1.service
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+
+[Install]
+WantedBy=multi-user.target

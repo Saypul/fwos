@@ -1,0 +1,534 @@
+// Package web serves the fwos management UI.
+package web
+
+import (
+	"context"
+	"crypto/subtle"
+	"crypto/tls"
+	"embed"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"fwos/internal/apply"
+	"fwos/internal/blocklist"
+	"fwos/internal/config"
+	"fwos/internal/ids"
+	"fwos/internal/render"
+)
+
+//go:embed templates/*.html static/*
+var assets embed.FS
+
+type Server struct {
+	a     *apply.Applier
+	auth  *auth
+	mu    sync.Mutex // serialises candidate config edits
+	pages map[string]*template.Template
+
+	traffic *sampler
+	journal journalFunc
+	bl      *blocklist.Manager
+	ids     *ids.Manager
+}
+
+func New(a *apply.Applier) (*Server, error) {
+	s := &Server{a: a, auth: newAuth(filepath.Join(a.StateDir(), "admin.pass")), pages: map[string]*template.Template{}, journal: journalctl}
+	s.traffic = newSampler(s.activeDevices, filepath.Join(a.StateDir(), "traffic.json"))
+	s.bl = blocklist.New(filepath.Join(a.StateDir(), "blocklist"))
+	s.ids = ids.New(a.StateDir())
+	funcs := template.FuncMap{
+		"bytes": humanBytes,
+		"join":  strings.Join,
+		"inc":   func(i int) int { return i + 1 },
+		"until": func(t time.Time) int { return max(0, int(time.Until(t).Seconds())) },
+		"when": func(t time.Time) string {
+			if t.IsZero() {
+				return "-"
+			}
+			return t.Local().Format("02/01 15:04")
+		},
+		"secs": func(n int) string { return (time.Duration(n) * time.Second).String() },
+	}
+	names, err := fs.Glob(assets, "templates/*.html")
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range names {
+		base := filepath.Base(n)
+		if base == "layout.html" {
+			continue
+		}
+		t, err := template.New("layout.html").Funcs(funcs).ParseFS(assets, "templates/layout.html", n)
+		if err != nil {
+			return nil, err
+		}
+		s.pages[strings.TrimSuffix(base, ".html")] = t
+	}
+	return s, nil
+}
+
+// ListenAndServe serves HTTPS on the configured management port.
+func (s *Server) ListenAndServe() error {
+	c, err := s.load()
+	if err != nil {
+		return err
+	}
+	go s.traffic.run()
+	go s.blocklistLoop()
+	go s.idsLoop()
+	cert, err := loadOrCreateCert(filepath.Join(s.a.StateDir(), "tls"), c.System.Hostname)
+	if err != nil {
+		return fmt.Errorf("tls: %w", err)
+	}
+	srv := &http.Server{
+		Addr:              fmt.Sprintf(":%d", c.Management.WebPort),
+		Handler:           s.Handler(),
+		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	log.Printf("fwos web UI on https://0.0.0.0%s", srv.Addr)
+	return srv.ListenAndServeTLS("", "")
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	static, _ := fs.Sub(assets, "static")
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	mux.HandleFunc("GET /login", s.loginPage)
+	mux.HandleFunc("POST /login", s.loginPost)
+
+	authed := http.NewServeMux()
+	authed.HandleFunc("GET /{$}", s.dashboard)
+	authed.HandleFunc("POST /logout", s.logout)
+	authed.HandleFunc("GET /rules", s.rulesPage)
+	authed.HandleFunc("POST /rules/save", s.ruleSave)
+	authed.HandleFunc("POST /rules/{id}/{op}", s.ruleOp)
+	authed.HandleFunc("GET /objects", s.objectsPage)
+	authed.HandleFunc("POST /objects/save", s.objectSave)
+	authed.HandleFunc("POST /objects/{name}/delete", s.objectDelete)
+	authed.HandleFunc("GET /config", s.configPage)
+	authed.HandleFunc("POST /config", s.configSave)
+	authed.HandleFunc("GET /apply", s.applyPage)
+	authed.HandleFunc("POST /apply", s.applyPost)
+	authed.HandleFunc("POST /confirm", s.confirmPost)
+	authed.HandleFunc("POST /rollback", s.rollbackPost)
+	authed.HandleFunc("POST /discard", s.discardPost)
+	authed.HandleFunc("GET /traffic", s.trafficPage)
+	authed.HandleFunc("GET /logs", s.logsPage)
+	authed.HandleFunc("GET /api/traffic", s.trafficAPI)
+	authed.HandleFunc("GET /api/logs", s.logsAPI)
+	authed.HandleFunc("GET /blocklist", s.blocklistPage)
+	authed.HandleFunc("POST /blocklist/update", s.blocklistUpdate)
+	authed.HandleFunc("POST /blocklist/manual/add", s.blocklistAdd)
+	authed.HandleFunc("POST /blocklist/manual/remove", s.blocklistRemove)
+	authed.HandleFunc("POST /blocklist/auto/{op}", s.blocklistAuto)
+	authed.HandleFunc("POST /api/block", s.blockAPI)
+	authed.HandleFunc("GET /ids", s.idsPage)
+	authed.HandleFunc("GET /api/ids/alerts", s.idsAlertsAPI)
+	authed.HandleFunc("POST /api/ids/disable", s.idsDisableAPI)
+	authed.HandleFunc("POST /ids/update", s.idsUpdate)
+	authed.HandleFunc("POST /ids/enable", s.idsEnable)
+	authed.HandleFunc("GET /network", s.networkPage)
+	authed.HandleFunc("POST /network/interfaces/save", s.interfaceSave)
+	authed.HandleFunc("POST /network/interfaces/delete", s.interfaceDelete)
+	authed.HandleFunc("POST /network/routes/save", s.routeSave)
+	authed.HandleFunc("POST /network/routes/delete", s.routeDelete)
+	authed.HandleFunc("POST /network/system", s.systemSave)
+	authed.HandleFunc("GET /wireguard", s.wireguardPage)
+	authed.HandleFunc("POST /wireguard/peers/add", s.wireguardAdd)
+	authed.HandleFunc("POST /wireguard/peers/{name}/{op}", s.wireguardPeerOp)
+	mux.Handle("/", s.requireAuth(authed))
+
+	return secureHeaders(mux)
+}
+
+func secureHeaders(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hd := w.Header()
+		hd.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+		hd.Set("X-Content-Type-Options", "nosniff")
+		hd.Set("Referrer-Policy", "no-referrer")
+		hd.Set("Cache-Control", "no-store")
+		h.ServeHTTP(w, r)
+	})
+}
+
+type ctxKey struct{}
+
+func (s *Server) requireAuth(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sess := s.auth.session(r)
+		if sess == nil {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		if r.Method == http.MethodPost &&
+			subtle.ConstantTimeCompare([]byte(r.PostFormValue("csrf")), []byte(sess.csrf)) != 1 {
+			http.Error(w, "invalid CSRF token", http.StatusForbidden)
+			return
+		}
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, sess.csrf)))
+	})
+}
+
+type page struct {
+	Page     string
+	CSRF     string
+	Hostname string
+	Pending  bool
+	Deadline time.Time
+	Dirty    bool
+	Msg, Err string
+	Cfg      *config.Config
+	Data     any
+}
+
+func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, c *config.Config, data any) {
+	csrf, _ := r.Context().Value(ctxKey{}).(string)
+	p := page{Page: name, CSRF: csrf, Cfg: c, Data: data,
+		Msg: r.URL.Query().Get("msg"), Err: r.URL.Query().Get("err")}
+	if c != nil {
+		p.Hostname = c.System.Hostname
+	}
+	p.Deadline, p.Pending = s.a.Pending()
+	p.Dirty = s.dirty()
+	if err := s.pages[name].Execute(w, p); err != nil {
+		log.Printf("template %s: %v", name, err)
+	}
+}
+
+func redirect(w http.ResponseWriter, r *http.Request, to, key, msg string) {
+	if msg != "" {
+		to += "?" + key + "=" + url.QueryEscape(msg)
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// load returns the candidate config, falling back to the running one.
+func (s *Server) load() (*config.Config, error) {
+	c, err := config.Load(s.a.CandidatePath())
+	if errors.Is(err, os.ErrNotExist) {
+		return config.Load(s.a.RunningPath())
+	}
+	return c, err
+}
+
+// dirty reports whether the candidate differs from what is running.
+func (s *Server) dirty() bool {
+	cand, err1 := os.ReadFile(s.a.CandidatePath())
+	run, err2 := os.ReadFile(s.a.RunningPath())
+	if err1 != nil {
+		return false
+	}
+	return err2 != nil || canonical(cand) != canonical(run)
+}
+
+func canonical(b []byte) string {
+	var c config.Config
+	if yaml.Unmarshal(b, &c) != nil {
+		return string(b)
+	}
+	out, _ := yaml.Marshal(c)
+	return string(out)
+}
+
+// mutate edits the candidate config; the change is only saved if the
+// result validates and renders.
+func (s *Server) mutate(w http.ResponseWriter, r *http.Request, back string, fn func(*config.Config) error) {
+	s.mutateMsg(w, r, back, func(c *config.Config) (string, error) { return "", fn(c) })
+}
+
+// mutateMsg is mutate for edits that report something extra on success.
+func (s *Server) mutateMsg(w http.ResponseWriter, r *http.Request, back string, fn func(*config.Config) (string, error)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.load()
+	var extra string
+	if err == nil {
+		extra, err = fn(c)
+	}
+	if err == nil {
+		_, err = render.All(c, nil)
+	}
+	if err == nil {
+		err = c.Save(s.a.CandidatePath())
+	}
+	if err != nil {
+		redirect(w, r, back, "err", err.Error())
+		return
+	}
+	msg := "Tersimpan di kandidat. Buka menu Terapkan untuk mengaktifkan."
+	if extra != "" {
+		msg = extra + " " + msg
+	}
+	redirect(w, r, back, "msg", msg)
+}
+
+func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, "login", nil, nil)
+}
+
+func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
+	t, err := s.auth.login(r, r.PostFormValue("password"))
+	if err != nil {
+		redirect(w, r, "/login", "err", err.Error())
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: t, Path: "/", HttpOnly: true, Secure: true,
+		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	s.auth.logout(r)
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
+	c, err := s.load()
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	var devs []string
+	for _, i := range c.Interfaces {
+		devs = append(devs, i.Device())
+	}
+	st := interfaceStatus(devs)
+	type row struct {
+		config.Interface
+		Status ifaceStatus
+	}
+	rows := make([]row, len(c.Interfaces))
+	for i, iface := range c.Interfaces {
+		rows[i] = row{iface, st[i]}
+	}
+	cnt := ruleCounters()
+	uptime := ""
+	if b, err := os.ReadFile("/proc/uptime"); err == nil {
+		if f, err := strconv.ParseFloat(strings.Fields(string(b))[0], 64); err == nil {
+			uptime = (time.Duration(f) * time.Second).Round(time.Minute).String()
+		}
+	}
+	s.render(w, r, "dashboard", c, map[string]any{
+		"Interfaces": rows, "Uptime": uptime,
+		"DropIn": cnt["default-input"], "DropFwd": cnt["default-forward"],
+	})
+}
+
+func (s *Server) rulesPage(w http.ResponseWriter, r *http.Request) {
+	c, err := s.load()
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	edit := config.Rule{Chain: config.ChainForward, Proto: "any", Action: "accept"}
+	if i := c.RuleIndex(r.URL.Query().Get("edit")); i >= 0 {
+		edit = c.Rules[i]
+	}
+	s.render(w, r, "rules", c, map[string]any{
+		"Counters": ruleCounters(), "Edit": edit, "Zones": c.Zones(),
+		"Protos": config.Protos, "Actions": config.Actions,
+	})
+}
+
+func fields(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\r' || r == '\t' })
+}
+
+func (s *Server) ruleSave(w http.ResponseWriter, r *http.Request) {
+	f := r.PostFormValue
+	rule := config.Rule{
+		ID: f("id"), Chain: f("chain"), From: f("from"), To: f("to"),
+		Src: fields(f("src")), Dst: fields(f("dst")), Proto: f("proto"), Ports: fields(f("ports")),
+		Action: f("action"), Log: f("log") == "on", Disabled: f("disabled") == "on", Comment: strings.TrimSpace(f("comment")),
+	}
+	if rule.Chain == config.ChainInput {
+		rule.To = ""
+	}
+	s.mutate(w, r, "/rules", func(c *config.Config) error {
+		if i := c.RuleIndex(rule.ID); rule.ID != "" && i >= 0 {
+			c.Rules[i] = rule
+			return nil
+		}
+		rule.ID = config.NewID()
+		if f("position") == "top" {
+			c.Rules = append([]config.Rule{rule}, c.Rules...)
+		} else {
+			c.Rules = append(c.Rules, rule)
+		}
+		return nil
+	})
+}
+
+func (s *Server) ruleOp(w http.ResponseWriter, r *http.Request) {
+	id, op := r.PathValue("id"), r.PathValue("op")
+	s.mutate(w, r, "/rules", func(c *config.Config) error {
+		i := c.RuleIndex(id)
+		if i < 0 {
+			return fmt.Errorf("rule %s tidak ditemukan", id)
+		}
+		switch op {
+		case "delete":
+			c.Rules = slices.Delete(c.Rules, i, i+1)
+		case "toggle":
+			c.Rules[i].Disabled = !c.Rules[i].Disabled
+		case "up":
+			if i > 0 {
+				c.Rules[i-1], c.Rules[i] = c.Rules[i], c.Rules[i-1]
+			}
+		case "down":
+			if i < len(c.Rules)-1 {
+				c.Rules[i+1], c.Rules[i] = c.Rules[i], c.Rules[i+1]
+			}
+		default:
+			return fmt.Errorf("operasi %q tidak dikenal", op)
+		}
+		return nil
+	})
+}
+
+func (s *Server) objectsPage(w http.ResponseWriter, r *http.Request) {
+	c, err := s.load()
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	var edit config.Object
+	if o := c.Object(r.URL.Query().Get("edit")); o != nil {
+		edit = *o
+	}
+	s.render(w, r, "objects", c, map[string]any{"Edit": edit})
+}
+
+func (s *Server) objectSave(w http.ResponseWriter, r *http.Request) {
+	o := config.Object{Name: strings.TrimSpace(r.PostFormValue("name")),
+		Addresses: fields(r.PostFormValue("addresses")), Comment: strings.TrimSpace(r.PostFormValue("comment"))}
+	s.mutate(w, r, "/objects", func(c *config.Config) error {
+		if cur := c.Object(o.Name); cur != nil {
+			*cur = o
+		} else {
+			c.Objects = append(c.Objects, o)
+		}
+		return nil
+	})
+}
+
+func (s *Server) objectDelete(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	s.mutate(w, r, "/objects", func(c *config.Config) error {
+		for _, rule := range c.Rules {
+			if slices.Contains(rule.Src, name) || slices.Contains(rule.Dst, name) {
+				return fmt.Errorf("objek %s masih dipakai rule %s", name, rule.ID)
+			}
+		}
+		if slices.Contains(c.Management.Allow, name) {
+			return fmt.Errorf("objek %s masih dipakai di management.allow", name)
+		}
+		c.Objects = slices.DeleteFunc(c.Objects, func(o config.Object) bool { return o.Name == name })
+		return nil
+	})
+}
+
+func (s *Server) configPage(w http.ResponseWriter, r *http.Request) {
+	c, err := s.load()
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	raw, _ := yaml.Marshal(c)
+	s.render(w, r, "config", c, string(raw))
+}
+
+func (s *Server) configSave(w http.ResponseWriter, r *http.Request) {
+	s.mutate(w, r, "/config", func(c *config.Config) error {
+		var n config.Config
+		dec := yaml.NewDecoder(strings.NewReader(r.PostFormValue("yaml")))
+		dec.KnownFields(true)
+		if err := dec.Decode(&n); err != nil {
+			return fmt.Errorf("YAML tidak valid: %w", err)
+		}
+		*c = n
+		for i := range c.Rules {
+			if c.Rules[i].ID == "" {
+				c.Rules[i].ID = config.NewID()
+			}
+			if c.Rules[i].Proto == "" {
+				c.Rules[i].Proto = "any"
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Server) applyPage(w http.ResponseWriter, r *http.Request) {
+	c, err := s.load()
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	cand, _ := os.ReadFile(s.a.CandidatePath())
+	run, _ := os.ReadFile(s.a.RunningPath())
+	s.render(w, r, "apply", c, lineDiff(canonical(run), canonical(cand)))
+}
+
+func (s *Server) applyPost(w http.ResponseWriter, r *http.Request) {
+	secs, _ := strconv.Atoi(r.PostFormValue("confirm"))
+	secs = min(max(secs, 30), 1800)
+	s.mu.Lock()
+	c, err := s.load()
+	if err == nil {
+		err = s.bl.Preserve(func() error { return s.a.Apply(c, time.Duration(secs)*time.Second) })
+	}
+	s.mu.Unlock()
+	if err != nil {
+		redirect(w, r, "/apply", "err", err.Error())
+		return
+	}
+	redirect(w, r, "/apply", "msg", fmt.Sprintf("Diterapkan. Konfirmasi dalam %d detik atau konfigurasi otomatis dikembalikan.", secs))
+}
+
+func (s *Server) confirmPost(w http.ResponseWriter, r *http.Request) {
+	if err := s.a.Confirm(); err != nil {
+		redirect(w, r, "/apply", "err", err.Error())
+		return
+	}
+	redirect(w, r, "/apply", "msg", "Konfigurasi dikonfirmasi dan permanen.")
+}
+
+func (s *Server) rollbackPost(w http.ResponseWriter, r *http.Request) {
+	if err := s.bl.Preserve(s.a.Rollback); err != nil {
+		redirect(w, r, "/apply", "err", err.Error())
+		return
+	}
+	redirect(w, r, "/apply", "msg", "Dikembalikan ke konfigurasi terakhir yang dikonfirmasi.")
+}
+
+func (s *Server) discardPost(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := config.Load(s.a.RunningPath())
+	if err == nil {
+		err = c.Save(s.a.CandidatePath())
+	}
+	if err != nil {
+		redirect(w, r, "/apply", "err", err.Error())
+		return
+	}
+	redirect(w, r, "/apply", "msg", "Perubahan kandidat dibuang.")
+}

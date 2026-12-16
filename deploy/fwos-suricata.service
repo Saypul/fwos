@@ -1,0 +1,19 @@
+[Unit]
+Description=fwos Suricata IDS/IPS
+Documentation=file:///usr/share/doc/fwos/README.md
+After=network-online.target fwos-firewall.service
+Wants=network-online.target
+ConditionPathExists=/etc/fwos/suricata.yaml
+
+[Service]
+# SURICATA_ARGS holds the runmode (-q N for ips, --af-packet for ids) and
+# HOME_NET, rendered by fwctl apply.
+EnvironmentFile=/etc/fwos/suricata.env
+ExecStart=/usr/bin/suricata -c /etc/suricata/suricata.yaml --include /etc/fwos/suricata.yaml --pidfile /run/fwos-suricata.pid $SURICATA_ARGS
+# USR2 swaps in the rebuilt rule set without dropping traffic.
+ExecReload=/bin/kill -USR2 $MAINPID
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

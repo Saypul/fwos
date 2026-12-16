@@ -1,0 +1,23 @@
+{{define "content"}}
+<h1>Terapkan perubahan</h1>
+{{if .Dirty}}
+<p class="muted">Perbedaan konfigurasi yang berjalan (<code>running</code>) dengan kandidat:</p>
+<pre class="diff">{{range .Data}}{{if ne .Op " "}}<span class="{{if eq .Op "+"}}add{{else}}del{{end}}">{{.Op}} {{.Text}}</span>
+{{else}}  {{.Text}}
+{{end}}{{end}}</pre>
+<div class="card row">
+  <form method="post" action="/apply" class="row">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label class="inline">Rollback otomatis jika tidak dikonfirmasi dalam
+      <select name="confirm"><option value="60">60 detik</option><option value="120" selected>2 menit</option><option value="300">5 menit</option></select></label>
+    <button>Terapkan</button>
+  </form>
+  <form method="post" action="/discard" data-confirm="Buang semua perubahan kandidat?">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ghost danger">Buang perubahan</button>
+  </form>
+</div>
+<p class="muted">Setelah diterapkan, pastikan Anda masih bisa mengakses panel ini lalu tekan <b>Konfirmasi</b>. Jika akses terputus, firewall otomatis kembali ke konfigurasi sebelumnya.</p>
+{{else if not .Pending}}
+<p class="muted">Tidak ada perubahan. Kandidat sama dengan konfigurasi yang berjalan.</p>
+{{end}}
+{{end}}

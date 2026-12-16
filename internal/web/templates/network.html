@@ -1,0 +1,99 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}
+<div class="page-head">
+  <div>
+    <h1>Jaringan</h1>
+    <p class="muted">Interface, routing statis dan DNS. Perubahan masuk ke kandidat; saat diterapkan berlaku rollback otomatis jika tidak dikonfirmasi, jadi salah konfigurasi tidak membuat Anda terkunci permanen.</p>
+  </div>
+</div>
+
+<h2>Interface</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Nama</th><th>Device</th><th>Zona</th><th>Alamat</th><th>Status</th><th></th></tr></thead>
+<tbody>
+{{range $d.Interfaces}}
+<tr>
+  <td><b>{{.Name}}</b>{{if .Yours}}<br><span class="tag you">Anda terhubung lewat sini</span>{{end}}</td>
+  <td><code>{{.Device}}</code>{{if .VLAN}} <small class="muted">VLAN {{.VLAN}} di {{.Dev}}</small>{{end}}{{if .MTU}} <small class="muted">MTU {{.MTU}}</small>{{end}}</td>
+  <td><span class="tag">{{.Zone}}</span></td>
+  <td>{{range .Addresses}}<code>{{.}}</code> {{end}}</td>
+  <td>{{if .Status.Up}}<span class="pill ok">up</span>{{else}}<span class="pill bad">down</span>{{end}}</td>
+  <td class="ops">
+    <a class="btn ghost" href="/network?edit={{.Name}}#iface-form">Edit</a>
+    <form method="post" action="/network/interfaces/delete" data-confirm="{{if .Yours}}PERHATIAN: Anda terhubung lewat {{.Name}}. Menghapusnya bisa memutus akses Anda (rollback otomatis tetap berlaku). {{end}}Hapus interface {{.Name}}?">
+      <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}"><button class="ghost danger">Hapus</button></form>
+  </td>
+</tr>
+{{else}}<tr><td colspan="6" class="muted">Belum ada interface.</td></tr>{{end}}
+</tbody></table></div>
+
+{{$unused := false}}{{range $d.NICs}}{{if not .Used}}{{$unused = true}}{{end}}{{end}}
+{{if $unused}}
+<p class="muted nics">NIC terdeteksi yang belum dipakai:
+{{range $d.NICs}}{{if not .Used}}<a class="btn ghost" href="/network?dev={{.Dev}}#iface-form"><code>{{.Dev}}</code> {{.MAC}} {{if .Up}}(up){{else}}(down){{end}}</a> {{end}}{{end}}</p>
+{{end}}
+
+{{with $d.Edit}}
+<form id="iface-form" class="card form" method="post" action="/network/interfaces/save">
+  <h2>{{if .Name}}Edit interface {{.Name}}{{else}}Tambah interface{{end}}</h2>
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <input type="hidden" name="orig" value="{{.Name}}">
+  {{if and .Name (eq .Name $d.Yours)}}<p class="flash warn">Anda sedang terhubung ke panel lewat interface ini. Jika alamat atau device-nya salah, akses terputus sampai rollback otomatis berjalan.</p>{{end}}
+  <div class="grid">
+    <label>Nama <small class="muted">huruf kecil, mis. upstream</small>
+      <input name="name" value="{{.Name}}" required pattern="[a-z][a-z0-9_\-]{0,30}"></label>
+    <label>Device <small class="muted">NIC di VM, mis. ens18</small>
+      <input name="dev" value="{{.Dev}}" required list="nics" pattern="[a-zA-Z0-9_.\-]{1,15}"></label>
+    <label>VLAN <small class="muted">0 = tanpa VLAN; isi jika tag tidak diset di Proxmox</small>
+      <input name="vlan" type="number" min="0" max="4094" value="{{.VLAN}}"></label>
+    <label>Zona <small class="muted">dipakai rule sebagai from/to</small>
+      <input name="zone" value="{{.Zone}}" required list="zones" pattern="[a-z][a-z0-9_\-]{0,30}"></label>
+    <label class="wide">Alamat <small class="muted">CIDR, satu per baris atau pisahkan koma, mis. 10.255.0.2/30</small>
+      <textarea name="addresses" rows="2" required>{{join .Addresses "\n"}}</textarea></label>
+    <label>MTU <small class="muted">0 = default</small>
+      <input name="mtu" type="number" min="0" max="9216" value="{{.MTU}}"></label>
+  </div>
+  {{if .Name}}<p class="muted">Mengganti zona interface yang satu-satunya di zona itu ke nama zona baru dianggap <b>ganti nama zona</b>: rule, blocklist dan WireGuard yang memakai zona lama ikut diperbarui.</p>{{end}}
+  <div class="row"><button>Simpan</button>{{if .Name}}<a class="btn ghost" href="/network">Batal</a>{{end}}</div>
+</form>
+{{end}}
+<datalist id="nics">{{range $d.NICs}}<option value="{{.Dev}}">{{.MAC}}</option>{{end}}</datalist>
+<datalist id="zones">{{range $d.Zones}}<option value="{{.}}">{{end}}</datalist>
+
+<h2>Routing statis</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Tujuan</th><th>Gateway</th><th>Keluar lewat</th><th></th></tr></thead>
+<tbody>
+{{range $d.Routes}}
+<tr>
+  <td><code>{{.To}}</code>{{if eq .To "0.0.0.0/0"}} <span class="tag">default</span>{{end}}</td>
+  <td><code>{{.Via}}</code></td>
+  <td>{{if .Out}}{{.Out}}{{else}}<span class="pill bad">gateway di luar subnet interface</span>{{end}}</td>
+  <td class="ops">
+    <a class="btn ghost" href="/network?route={{.To}}#route-form">Edit</a>
+    <form method="post" action="/network/routes/delete" data-confirm="Hapus route {{.To}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="to" value="{{.To}}"><button class="ghost danger">Hapus</button></form>
+  </td>
+</tr>
+{{else}}<tr><td colspan="4" class="muted">Belum ada route.</td></tr>{{end}}
+</tbody></table></div>
+
+{{with $d.EditRoute}}
+<form id="route-form" class="card form inline-form" method="post" action="/network/routes/save">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <input type="hidden" name="orig" value="{{.To}}">
+  <label>Tujuan <small class="muted">CIDR; 0.0.0.0/0 = default</small><input name="to" value="{{.To}}" required placeholder="192.168.0.0/16"></label>
+  <label>Gateway <small class="muted">harus di subnet salah satu interface</small><input name="via" value="{{.Via}}" required placeholder="10.255.1.2"></label>
+  <button>{{if .To}}Simpan route{{else}}Tambah route{{end}}</button>
+  {{if .To}}<a class="btn ghost" href="/network">Batal</a>{{end}}
+</form>
+{{end}}
+
+<h2>Sistem</h2>
+<form class="card form inline-form" method="post" action="/network/system">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <label>Hostname<input name="hostname" value="{{.Cfg.System.Hostname}}" required pattern="[a-zA-Z0-9_.\-]{1,15}"></label>
+  <label class="grow">DNS <small class="muted">dipakai firewall sendiri (update feed, dll.)</small><input name="dns" value="{{join .Cfg.System.DNS ", "}}"></label>
+  <button>Simpan</button>
+</form>
+<p class="muted">Akses manajemen (<code>management.allow</code>, SSH, port web) diubah lewat <a href="/config">Konfigurasi</a>.</p>
+{{end}}

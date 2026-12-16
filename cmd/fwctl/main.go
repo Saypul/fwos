@@ -1,0 +1,279 @@
+// fwctl manages an fwos firewall: validate, render, apply with
+// commit-confirm, and serve the web UI.
+package main
+
+import (
+	"bufio"
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"fwos/internal/apply"
+	"fwos/internal/blocklist"
+	"fwos/internal/config"
+	"fwos/internal/netinfo"
+	"fwos/internal/render"
+	"fwos/internal/setup"
+	"fwos/internal/web"
+)
+
+const usage = `fwctl - fwos firewall control
+
+  fwctl validate [-c file]        check the candidate config
+  fwctl render   [-c file] [-o dir]  print the ruleset, or write all files to dir
+  fwctl apply    [-confirm 120]   activate the candidate (0 = no auto-rollback)
+  fwctl confirm                   keep the last apply
+  fwctl rollback                  return to the last confirmed state
+  fwctl status                    show pending/dirty state
+  fwctl passwd                    set the web UI admin password
+  fwctl serve                     run the web UI
+  fwctl setup                     first-boot console wizard (run by fwos-setup.service)
+  fwctl blocklist status          feeds, manual blocks and active auto-bans
+  fwctl blocklist update          download feeds now
+  fwctl blocklist add <ip/cidr> [-for 24h] [-comment text]
+  fwctl blocklist del <ip/cidr>   remove a manual block
+  fwctl blocklist unban <ip>      lift an auto-ban
+  fwctl boot-check                revert an apply left unconfirmed by a reboot (run by systemd)
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Print(usage)
+		os.Exit(2)
+	}
+	self, _ := os.Executable()
+	a := apply.New(self)
+	bl := blocklist.New(filepath.Join(a.StateDir(), "blocklist"))
+	cmd, args := os.Args[1], os.Args[2:]
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	cfgPath := fs.String("c", a.CandidatePath(), "config file")
+	outDir := fs.String("o", "", "output directory (render)")
+	confirm := fs.Int("confirm", 120, "seconds before automatic rollback (apply)")
+	fs.Parse(args)
+
+	var err error
+	switch cmd {
+	case "validate":
+		var c *config.Config
+		if c, err = config.Load(*cfgPath); err == nil {
+			_, err = render.All(c, nil)
+		}
+		if err == nil {
+			fmt.Println("config OK")
+		}
+	case "render":
+		err = renderCmd(*cfgPath, *outDir)
+	case "apply":
+		var c *config.Config
+		if c, err = config.Load(*cfgPath); err == nil {
+			err = bl.Preserve(func() error { return a.Apply(c, time.Duration(*confirm)*time.Second) })
+		}
+		if err == nil && *confirm > 0 {
+			fmt.Printf("applied. Run 'fwctl confirm' within %ds or it will be rolled back.\n", *confirm)
+		} else if err == nil {
+			fmt.Println("applied.")
+		}
+	case "confirm":
+		if err = a.Confirm(); err == nil {
+			fmt.Println("confirmed.")
+		}
+	case "rollback":
+		if err = bl.Preserve(a.Rollback); err == nil {
+			fmt.Println("rolled back to last confirmed state.")
+		}
+	case "boot-check":
+		var reverted bool
+		if reverted, err = a.BootCheck(); reverted && err == nil {
+			fmt.Println("unconfirmed apply found at boot: reverted to last confirmed state")
+		}
+	case "status":
+		if t, ok := a.Pending(); ok {
+			fmt.Printf("PENDING: auto-rollback in %s\n", time.Until(t).Round(time.Second))
+		} else {
+			fmt.Println("no pending apply")
+		}
+	case "passwd":
+		err = passwd(filepath.Join(a.StateDir(), "admin.pass"))
+	case "blocklist":
+		err = blocklistCmd(a, bl, fs.Args())
+	case "setup":
+		err = setup.Run(setup.Env{In: stdin, Out: os.Stdout, Secret: readSecret, Hash: web.HashPassword,
+			NICs: netinfo.Physical(), Applier: a})
+	case "serve":
+		var s *web.Server
+		if s, err = web.New(a); err == nil {
+			err = s.ListenAndServe()
+		}
+	default:
+		fmt.Print(usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func renderCmd(path, out string) error {
+	c, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	files, err := render.All(c, nil)
+	if err != nil {
+		return err
+	}
+	if out == "" {
+		fmt.Print(files[render.NftFile])
+		return nil
+	}
+	names := make([]string, 0, len(files))
+	for n := range files {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		p := filepath.Join(out, n)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(p, []byte(files[n]), 0o644); err != nil {
+			return err
+		}
+		fmt.Println(p)
+	}
+	return nil
+}
+
+// stdin is shared: a second bufio.Reader on os.Stdin could swallow input
+// buffered by the first.
+var stdin = bufio.NewReader(os.Stdin)
+
+// readSecret reads a line without echo when attached to a terminal.
+func readSecret(prompt string) (string, error) {
+	fmt.Fprint(os.Stderr, prompt)
+	if exec.Command("stty", "-F", "/dev/tty", "-echo").Run() == nil {
+		defer func() { exec.Command("stty", "-F", "/dev/tty", "echo").Run(); fmt.Fprintln(os.Stderr) }()
+	}
+	line, err := stdin.ReadString('\n')
+	if err != nil && line == "" {
+		return "", err
+	}
+	return strings.TrimRight(line, "\r\n"), nil
+}
+
+func passwd(path string) error {
+	read := readSecret
+	p1, err := read("New password: ")
+	if err != nil {
+		return err
+	}
+	if len(p1) < 10 {
+		return fmt.Errorf("password must be at least 10 characters")
+	}
+	p2, err := read("Repeat: ")
+	if err != nil {
+		return err
+	}
+	if p1 != p2 {
+		return fmt.Errorf("passwords do not match")
+	}
+	h, err := web.HashPassword(p1)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, []byte(h+"\n"), 0o600); err != nil {
+		return err
+	}
+	fmt.Println("password updated")
+	return nil
+}
+
+func blocklistCmd(a *apply.Applier, bl *blocklist.Manager, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: fwctl blocklist status|update|add|del|unban")
+	}
+	running := func() (*config.Config, error) {
+		c, err := config.Load(a.RunningPath())
+		if err != nil {
+			return nil, fmt.Errorf("no running config yet, run 'fwctl apply' first: %w", err)
+		}
+		return c, nil
+	}
+	arg := func() (string, error) {
+		if len(args) < 2 {
+			return "", fmt.Errorf("missing address")
+		}
+		return args[1], nil
+	}
+	switch args[0] {
+	case "status":
+		st := bl.Status()
+		fmt.Printf("last feed update: %s\n", st.LastUpdate.Local().Format(time.DateTime))
+		for name, f := range st.Feeds {
+			fmt.Printf("  feed %-20s %6d entries  %s\n", name, f.Count, f.Error)
+		}
+		for _, e := range st.Manual {
+			exp := "permanent"
+			if !e.Expires.IsZero() {
+				exp = "until " + e.Expires.Local().Format(time.DateTime)
+			}
+			fmt.Printf("  manual %-20s %s %s\n", e.Addr, exp, e.Comment)
+		}
+		for _, b := range bl.AutoBans() {
+			fmt.Printf("  auto   %-20s %s left\n", b.Addr, time.Duration(b.Expires)*time.Second)
+		}
+		return nil
+	case "update":
+		c, err := running()
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		if err := bl.Update(ctx, c.Blocklist.Feeds); err != nil {
+			return err
+		}
+		fmt.Println("feeds updated")
+		return nil
+	case "add":
+		addr, err := arg()
+		if err != nil {
+			return err
+		}
+		sub := flag.NewFlagSet("add", flag.ExitOnError)
+		dur := sub.Duration("for", 0, "block duration (0 = permanent)")
+		comment := sub.String("comment", "", "comment")
+		sub.Parse(args[2:])
+		c, err := running()
+		if err != nil {
+			return err
+		}
+		return bl.Add(addr, *comment, *dur, blocklist.Protected(c))
+	case "del":
+		addr, err := arg()
+		if err != nil {
+			return err
+		}
+		if p, perr := config.ParsePrefix(addr); perr == nil {
+			addr = p.String()
+		}
+		return bl.Remove(addr)
+	case "unban":
+		addr, err := arg()
+		if err != nil {
+			return err
+		}
+		return bl.Unban(addr)
+	}
+	return fmt.Errorf("unknown blocklist command %q", args[0])
+}

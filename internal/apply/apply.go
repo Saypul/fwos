@@ -1,0 +1,426 @@
+// Package apply installs rendered files onto the system with a
+// commit-confirm safety net: unless confirmed in time, a systemd timer
+// restores the last confirmed state.
+package apply
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"fwos/internal/config"
+	"fwos/internal/render"
+	"fwos/internal/wireguard"
+)
+
+const (
+	rollbackUnit = "fwos-rollback"
+	wgConf       = "etc/wireguard/wg0.conf"
+	wgUnit       = "wg-quick@wg0"
+	idsConf      = "etc/fwos/suricata.yaml"
+	idsEnv       = "etc/fwos/suricata.env"
+	idsDrop      = "etc/fwos/suricata-drop.conf"
+	idsUnit      = "fwos-suricata"
+)
+
+type Applier struct {
+	// Root prefixes every system path; "/" in production, a temp dir in tests.
+	Root string
+	// Self is the fwctl binary the rollback timer will invoke.
+	Self string
+	// Run executes a system command. Overridden in tests.
+	Run func(name string, args ...string) error
+
+	mu sync.Mutex
+}
+
+func New(self string) *Applier {
+	return &Applier{Root: "/", Self: self, Run: run}
+}
+
+func run(name string, args ...string) error {
+	out, err := exec.Command(name, args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, bytes.TrimSpace(out))
+	}
+	return nil
+}
+
+func (a *Applier) p(rel string) string { return filepath.Join(a.Root, rel) }
+
+func (a *Applier) StateDir() string      { return a.p("etc/fwos") }
+func (a *Applier) CandidatePath() string { return a.p("etc/fwos/config.yaml") }
+func (a *Applier) RunningPath() string   { return a.p("etc/fwos/running.yaml") }
+func (a *Applier) snapshotDir() string   { return a.p("etc/fwos/rollback") }
+func (a *Applier) pendingPath() string   { return a.p("etc/fwos/rollback/pending") }
+
+// installed lists the system files fwos owns, relative to Root.
+func (a *Applier) installed() ([]string, error) {
+	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop}
+	nd, err := filepath.Glob(a.p("etc/systemd/network/" + render.NetworkdPrefix + "*"))
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range nd {
+		rel, _ := filepath.Rel(a.Root, f)
+		files = append(files, rel)
+	}
+	return files, nil
+}
+
+func target(name string) string {
+	switch {
+	case name == render.NftFile:
+		return "etc/fwos/nftables.nft"
+	case name == render.SysctlFile:
+		return "etc/sysctl.d/90-fwos.conf"
+	case name == render.WGFile:
+		return wgConf
+	case name == render.IDSConf:
+		return idsConf
+	case name == render.IDSEnv:
+		return idsEnv
+	case name == render.IDSDrop:
+		return idsDrop
+	case strings.HasPrefix(name, "networkd/"):
+		return "etc/systemd/network/" + strings.TrimPrefix(name, "networkd/")
+	}
+	return ""
+}
+
+// Pending reports whether an apply is waiting for confirmation and when it
+// will be rolled back.
+func (a *Applier) Pending() (time.Time, bool) {
+	b, err := os.ReadFile(a.pendingPath())
+	if err != nil {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(b)))
+	return t, err == nil
+}
+
+// Apply validates, renders and activates the config. With confirm > 0 a
+// rollback is scheduled that Confirm must cancel.
+func (a *Applier) Apply(c *config.Config, confirm time.Duration) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	var sec *wireguard.Secrets
+	if c.WireGuard.Enabled {
+		var err error
+		if sec, err = a.WGStore().Load(c); err != nil {
+			return fmt.Errorf("wireguard keys: %w", err)
+		}
+	}
+	files, err := render.All(c, sec)
+	if err != nil {
+		return err
+	}
+
+	tmp, err := os.CreateTemp("", "fwos-*.nft")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	tmp.WriteString(files[render.NftFile])
+	tmp.Close()
+	if err := a.Run("nft", "-c", "-f", tmp.Name()); err != nil {
+		return fmt.Errorf("ruleset check failed, nothing changed: %w", err)
+	}
+
+	// Snapshot only the last confirmed state: re-applying while a rollback
+	// is pending must still roll back to what worked.
+	if _, pending := a.Pending(); !pending {
+		if err := a.snapshot(); err != nil {
+			return fmt.Errorf("snapshot: %w", err)
+		}
+	}
+
+	prevWG, _ := os.ReadFile(a.p(wgConf))
+	prevIDS := a.idsState()
+	if err := a.install(files); err != nil {
+		a.restoreAndActivate()
+		return fmt.Errorf("install failed, previous state restored: %w", err)
+	}
+	if err := c.Save(a.RunningPath()); err != nil {
+		return err
+	}
+	if err := a.activate(string(prevWG), prevIDS); err != nil {
+		a.restoreAndActivate()
+		return fmt.Errorf("activation failed, previous state restored: %w", err)
+	}
+
+	if confirm <= 0 {
+		return a.clearPending()
+	}
+	a.Run("systemctl", "stop", rollbackUnit+".timer")
+	if err := a.Run("systemd-run", "--unit="+rollbackUnit, "--on-active="+fmt.Sprint(int(confirm.Seconds())),
+		"--timer-property=AccuracySec=1s", a.Self, "rollback"); err != nil {
+		a.restoreAndActivate()
+		return fmt.Errorf("could not schedule rollback, previous state restored: %w", err)
+	}
+	deadline := time.Now().Add(confirm).Format(time.RFC3339)
+	return writeFile(a.pendingPath(), []byte(deadline+"\n"))
+}
+
+func (a *Applier) Confirm() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, pending := a.Pending(); !pending {
+		return errors.New("nothing to confirm")
+	}
+	if err := a.Run("systemctl", "stop", rollbackUnit+".timer"); err != nil {
+		return err
+	}
+	return a.clearPending()
+}
+
+func (a *Applier) Rollback() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, pending := a.Pending(); !pending {
+		return errors.New("no pending apply to roll back")
+	}
+	a.Run("systemctl", "stop", rollbackUnit+".timer")
+	if err := a.restoreAndActivate(); err != nil {
+		return err
+	}
+	return a.clearPending()
+}
+
+func (a *Applier) clearPending() error {
+	return os.RemoveAll(a.snapshotDir())
+}
+
+func (a *Applier) snapshot() error {
+	dir := a.snapshotDir()
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	files, err := a.installed()
+	if err != nil {
+		return err
+	}
+	for _, rel := range files {
+		b, err := os.ReadFile(a.p(rel))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := writeFile(filepath.Join(dir, "files", rel), b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *Applier) install(files render.Files) error {
+	if err := a.removeOwned(); err != nil {
+		return err
+	}
+	for name, body := range files {
+		t := target(name)
+		if t == "" {
+			return fmt.Errorf("no target for %s", name)
+		}
+		if err := writeFile(a.p(t), []byte(body)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *Applier) removeOwned() error {
+	files, err := a.installed()
+	if err != nil {
+		return err
+	}
+	for _, rel := range files {
+		if strings.HasPrefix(rel, "etc/systemd/network/") || rel == wgConf || strings.HasPrefix(rel, "etc/fwos/suricata") {
+			if err := os.Remove(a.p(rel)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// restoreFiles replaces every fwos-owned file with the snapshot. Files that
+// did not exist at snapshot time are removed.
+func (a *Applier) restoreFiles() error {
+	owned, err := a.installed()
+	if err != nil {
+		return err
+	}
+	for _, rel := range owned {
+		if err := os.Remove(a.p(rel)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	base := filepath.Join(a.snapshotDir(), "files")
+	if _, err := os.Stat(base); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return filepath.WalkDir(base, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(base, path)
+		return writeFile(a.p(rel), b)
+	})
+}
+
+// restoreAndActivate puts the snapshot back and reloads everything,
+// attempting activation even if restoring a file failed.
+func (a *Applier) restoreAndActivate() error {
+	err := a.restoreFiles()
+	if aerr := a.activate("", ""); err == nil {
+		err = aerr
+	}
+	return err
+}
+
+// BootCheck runs early at boot, before the ruleset is loaded. The rollback
+// timer does not survive a reboot, so an apply that was still unconfirmed
+// is reverted on disk here and boot then activates the confirmed state.
+func (a *Applier) BootCheck() (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, pending := a.Pending(); !pending {
+		return false, nil
+	}
+	if err := a.restoreFiles(); err != nil {
+		return true, err
+	}
+	return true, a.clearPending()
+}
+
+// WGStore is where the WireGuard secrets live.
+func (a *Applier) WGStore() wireguard.Store { return wireguard.Store{Dir: a.p("etc/fwos/wireguard")} }
+
+// activate loads everything that was installed. prevWG / prevIDS describe
+// the state before this change ("" forces a restart).
+func (a *Applier) activate(prevWG, prevIDS string) error {
+	nft := a.p("etc/fwos/nftables.nft")
+	if _, err := os.Stat(nft); err == nil {
+		if err := a.Run("nft", "-f", nft); err != nil {
+			return err
+		}
+	} else {
+		// No previous ruleset existed: removing ours returns to an open box,
+		// the same state as before the first apply.
+		a.Run("nft", "delete", "table", "inet", "fwos")
+	}
+	if _, err := os.Stat(a.p("etc/sysctl.d/90-fwos.conf")); err == nil {
+		if err := a.Run("sysctl", "-q", "-p", a.p("etc/sysctl.d/90-fwos.conf")); err != nil {
+			return err
+		}
+	}
+	if err := a.Run("networkctl", "reload"); err != nil {
+		return err
+	}
+	if err := a.activateWG(prevWG); err != nil {
+		return err
+	}
+	return a.activateIDS(prevIDS)
+}
+
+// idsState is what decides whether Suricata must restart: its override
+// and runmode arguments. drop.conf only affects the rule build, which the
+// ids manager handles with a live reload.
+func (a *Applier) idsState() string {
+	y, _ := os.ReadFile(a.p(idsConf))
+	e, _ := os.ReadFile(a.p(idsEnv))
+	if len(y) == 0 && len(e) == 0 {
+		return ""
+	}
+	return string(y) + "\x00" + string(e)
+}
+
+func (a *Applier) activateIDS(prev string) error {
+	cur := a.idsState()
+	switch {
+	case cur == "" && prev != "":
+		a.Run("systemctl", "disable", "--now", idsUnit)
+		return nil
+	case cur == "":
+		return nil
+	}
+	if err := a.Run("systemctl", "enable", idsUnit); err != nil {
+		return err
+	}
+	if cur != prev {
+		// Traffic keeps flowing meanwhile: the ips queue is fail-open.
+		return a.Run("systemctl", "restart", idsUnit)
+	}
+	return nil
+}
+
+// activateWG applies wg0.conf. Peer changes go through `wg syncconf`
+// (the unit's reload), which keeps existing tunnels up; a changed
+// [Interface] section or a removed routed network needs a restart,
+// because wg-quick only sets addresses and routes at start-up.
+func (a *Applier) activateWG(prev string) error {
+	cur, err := os.ReadFile(a.p(wgConf))
+	if errors.Is(err, os.ErrNotExist) {
+		if prev != "" {
+			a.Run("systemctl", "disable", "--now", wgUnit)
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := a.Run("systemctl", "enable", wgUnit); err != nil {
+		return err
+	}
+	oldIface, oldNets := wireguard.ConfNetworks(prev)
+	newIface, newNets := wireguard.ConfNetworks(string(cur))
+	removed := false
+	for _, n := range oldNets {
+		removed = removed || !slices.Contains(newNets, n)
+	}
+	if prev == "" || oldIface != newIface || removed {
+		return a.Run("systemctl", "restart", wgUnit)
+	}
+	if err := a.Run("systemctl", "reload-or-restart", wgUnit); err != nil {
+		return err
+	}
+	for _, n := range newNets {
+		if !slices.Contains(oldNets, n) {
+			if err := a.Run("ip", "route", "replace", n, "dev", config.WGDevice); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func writeFile(path string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	// WireGuard configs carry private keys, also in rollback snapshots.
+	mode := os.FileMode(0o644)
+	if strings.Contains(path, "wireguard") {
+		mode = 0o600
+	}
+	if err := os.WriteFile(tmp, b, mode); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
