@@ -64,7 +64,7 @@ func TestWizardInstallerDefaults(t *testing.T) {
 	if strings.TrimSpace(string(pass)) != "hash:password-123" {
 		t.Errorf("admin.pass = %q", pass)
 	}
-	for _, want := range []string{"terlalu pendek", "tidak sama", "NIC manajemen [ens19]", "IP fwos (CIDR, mis. 192.168.1.10/24) [192.168.1.50/24]",
+	for _, want := range []string{"terlalu pendek", "tidak sama", "NIC manajemen [ens19]", "IP perangkat (CIDR, mis. 192.168.1.10/24) [192.168.1.50/24]",
 		"https://192.168.1.50:8443", "ssh root@192.168.1.50", "Dari jaringan 192.168.1.0/24"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output missing %q\n%s", want, out)

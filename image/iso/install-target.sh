@@ -101,10 +101,19 @@ sed -i -e 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=3/' \
 update-grub
 
 cat > /etc/issue <<'ISSUE'
-fwos \n (\l)   IP: \4
+Bentara OS - Next-Generation Firewall
+\n (\l)   IP: \4
 
 Panel web : https://\4:8443
 SSH       : ssh root@\4
 Belum dikonfigurasi? Login sebagai root lalu jalankan: fwctl setup
 
 ISSUE
+
+# Shown after SSH/console login instead of Debian's licence note.
+cat > /etc/motd <<'MOTD'
+
+Bentara OS - Next-Generation Firewall (berbasis Debian 13)
+Panel web port 8443 · CLI: fwctl (tanpa argumen untuk bantuan)
+
+MOTD

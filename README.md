@@ -1,6 +1,6 @@
 # Bentara OS (fwos)
 
-**Bentara OS** (nama kode `fwos`) adalah OS firewall ringan untuk jaringan sendiri: Debian 13 + nftables, dikelola lewat web UI berbahasa Indonesia, CLI `fwctl`, dan satu file konfigurasi `config.yaml`. Nama brand tampil di panel; nama teknis (`fwctl`, `/etc/fwos`, paket `fwos-*.tar.gz`) tetap `fwos`. Seluruh logika ada di satu binary Go statis (±10 MB) tanpa dependensi runtime selain paket Debian standar.
+**Bentara OS** (nama kode `fwos`) adalah OS firewall ringan untuk jaringan sendiri: Debian 13 + nftables, dikelola lewat web UI berbahasa Indonesia, CLI `fwctl`, dan satu file konfigurasi `config.yaml`. Nama brand tampil di panel, menu boot installer, login console/SSH dan nama file ISO (`bentara-os-*.iso`); hostname bawaan instalasi baru adalah `bentara`. Nama teknis (`fwctl`, `/etc/fwos`, service `fwos-*`, tarball update `fwos-*.tar.gz`) tetap `fwos` supaya update dari versi lama tetap berjalan. Seluruh logika ada di satu binary Go statis (±10 MB) tanpa dependensi runtime selain paket Debian standar.
 
 Dirancang sebagai **firewall routed (tanpa NAT)** di antara VyOS (router core, pemegang IP publik) dan MikroTik (distribusi), berjalan sebagai VM di Proxmox. Pola yang sama berlaku untuk topologi lain: zona dan rule-nya bebas.
 
@@ -17,9 +17,9 @@ ISP ── VyOS (IP statis, NAT)
 ## Mulai cepat
 
 1. Unduh ISO dari halaman **Releases** repo ini (cek dengan file `.sha256`):
-   - `fwos-<versi>-offline-amd64.iso` (±850 MB): **tanpa internet**, untuk bare metal atau jaringan tertutup; sudah membawa firmware NIC/RAID;
-   - `fwos-<versi>-installer-amd64.iso` (±70 MB): paket diunduh saat instalasi, jadi butuh internet.
-2. Boot di VM Proxmox atau server (USB/IPMI) → *Install fwos*.
+   - `bentara-os-<versi>-offline-amd64.iso` (±850 MB): **tanpa internet**, untuk bare metal atau jaringan tertutup; sudah membawa firmware NIC/RAID;
+   - `bentara-os-<versi>-installer-amd64.iso` (±70 MB): paket diunduh saat instalasi, jadi butuh internet.
+2. Boot di VM Proxmox atau server (USB/IPMI) → *Install Bentara OS*.
 3. Installer menanyakan langkah demi langkah: NIC manajemen (bila lebih dari satu), IP fwos, gateway, DNS, password root, jaringan yang boleh mengelola, password panel web, disk tujuan (bila lebih dari satu), lalu konfirmasi disk. Setelah reboot fwos langsung aktif, tanpa wizard.
 4. Buka panel `https://<ip-fwos>:8443` atau `ssh root@<ip-fwos>`. Interface lain, zona, rule, VPN dan IDS diatur dari panel, seperti setup awal FortiGate.
 
@@ -99,16 +99,16 @@ Ada dua ISO dengan alur instalasi yang sama:
 
 | ISO | Ukuran | Internet saat instalasi | Isi |
 |---|---|---|---|
-| `fwos-<versi>-offline-amd64.iso` | ±850 MB | **tidak perlu** | Debian 13 netinst + semua paket fwos (Suricata, WireGuard, …) + firmware NIC/RAID. Cocok untuk bare metal. |
-| `fwos-<versi>-installer-amd64.iso` | ±70 MB | perlu (`deb.debian.org`) | Debian 13 netboot; paket diunduh saat instalasi. |
+| `bentara-os-<versi>-offline-amd64.iso` | ±850 MB | **tidak perlu** | Debian 13 netinst + semua paket fwos (Suricata, WireGuard, …) + firmware NIC/RAID. Cocok untuk bare metal. |
+| `bentara-os-<versi>-installer-amd64.iso` | ±70 MB | perlu (`deb.debian.org`) | Debian 13 netboot; paket diunduh saat instalasi. |
 
 Setelah terpasang, keduanya identik. Internet tetap dibutuhkan nanti untuk `apt upgrade`, blocklist dan rule IDS, tetapi firewall berjalan normal tanpanya.
 
 1. Siapkan mesin:
    - **VM Proxmox:** BIOS SeaBIOS atau OVMF/UEFI, disk ≥ 8 GB, RAM ≥ 1 GB (≥ 2 GB bila IDS dipakai), NIC VirtIO.
-   - **Bare metal:** tulis ISO ke USB (`dd if=fwos-…-offline-amd64.iso of=/dev/sdX bs=4M`, Rufus mode DD, atau virtual media IPMI/iDRAC/iLO). Boot dari USB (BIOS atau UEFI, matikan Secure Boot bila gagal boot).
+   - **Bare metal:** tulis ISO ke USB (`dd if=bentara-os-…-offline-amd64.iso of=/dev/sdX bs=4M`, Rufus mode DD, atau virtual media IPMI/iDRAC/iLO). Boot dari USB (BIOS atau UEFI, matikan Secure Boot bila gagal boot).
    - Hubungkan kabel ke port yang akan menjadi **port manajemen**. Untuk ISO online, dari IP itu mesin juga harus bisa ke internet.
-2. Boot ISO → **Install fwos** (otomatis setelah 10 detik). Semua pertanyaan dijawab langsung di installer, langkah demi langkah:
+2. Boot ISO → **Install Bentara OS** (otomatis setelah 10 detik). Semua pertanyaan dijawab langsung di installer, langkah demi langkah:
 
    | # | Layar installer | Contoh isian |
    |---|---|---|
@@ -123,7 +123,7 @@ Setelah terpasang, keduanya identik. Internet tetap dibutuhkan nanti untuk `apt 
    | 9 | Konfirmasi disk yang dihapus | periksa disknya, lalu *Yes* |
    | 10 | Lokasi boot loader (BIOS saja) | disk yang sama dengan langkah 8, mis. `/dev/sda` |
 
-   Setelah itu paket dipasang tanpa pertanyaan lagi. Entri menu *Install fwos, IP dari DHCP* melewati langkah 2–4 dan memakai IP dari DHCP sebagai IP tetap (reservasikan di server DHCP).
+   Setelah itu paket dipasang tanpa pertanyaan lagi. Entri menu *Install Bentara OS, IP dari DHCP* melewati langkah 2–4 dan memakai IP dari DHCP sebagai IP tetap (reservasikan di server DHCP).
 3. Mesin reboot dan fwos langsung aktif, tanpa wizard. Layar login console menampilkan:
    ```
    Panel web : https://192.168.1.50:8443
@@ -138,9 +138,9 @@ Cadangan: bila langkah 6–7 dilewati (tombol *Go Back*), setelah reboot muncul 
 Membangun ISO sendiri (butuh Docker; memakai container `debian:trixie`):
 
 ```sh
-make iso                              # online:  dist/fwos-<versi>-installer-amd64.iso + .sha256
+make iso                              # online:  dist/bentara-os-<versi>-installer-amd64.iso + .sha256
 make iso MINI=mini.iso                #          pakai mini.iso yang sudah diunduh
-make iso-offline                      # offline: dist/fwos-<versi>-offline-amd64.iso + .sha256
+make iso-offline                      # offline: dist/bentara-os-<versi>-offline-amd64.iso + .sha256
 make iso-offline NETINST=netinst.iso  #          pakai netinst yang sudah diunduh
 ```
 

@@ -1,7 +1,8 @@
 #!/bin/bash
-# Build an fwos installer ISO by remastering a Debian 13 image: the fwos
-# payload and preseed.cfg are appended to the installer initrd and the
-# BIOS/UEFI boot menus default to "Install fwos".
+# Build a Bentara OS (fwos) installer ISO by remastering a Debian 13 image:
+# the fwos payload and preseed.cfg are appended to the installer initrd and
+# the BIOS/UEFI boot menus, with the Bentara splash, default to
+# "Install Bentara OS".
 #
 #   online  (default) netboot mini.iso, ~70 MB; packages are downloaded
 #           from deb.debian.org during install.
@@ -22,16 +23,18 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 HERE="$ROOT/image/iso"
 case "$KIND" in
 online)
-	OUT="$ROOT/dist/fwos-$VERSION-installer-amd64.iso"
+	OUT="$ROOT/dist/bentara-os-$VERSION-installer-amd64.iso"
 	URL=https://deb.debian.org/debian/dists/trixie/main/installer-amd64/current/images
 	SUMNAME=./netboot/mini.iso
 	BOOT=/ # kernel/initrd directory on the ISO
+	MENU=/ # isolinux menu files and splash.png
 	;;
 offline)
-	OUT="$ROOT/dist/fwos-$VERSION-offline-amd64.iso"
+	OUT="$ROOT/dist/bentara-os-$VERSION-offline-amd64.iso"
 	URL=https://cdimage.debian.org/debian-cd/current/amd64/iso-cd
 	SUMNAME=
 	BOOT=/install.amd/
+	MENU=/isolinux/
 	;;
 *)
 	echo "unknown kind $KIND (online|offline)"
@@ -76,7 +79,8 @@ if [ "$KIND" = online ]; then
 else
 	ISOLINUX=/isolinux/isolinux.cfg
 fi
-xorriso -osirrox on -indev "$BASE" -extract "$ISOLINUX" "$WORK/isolinux.cfg" >/dev/null 2>&1
+xorriso -osirrox on -indev "$BASE" -extract "$ISOLINUX" "$WORK/isolinux.cfg" \
+	-extract "${MENU}menu.cfg" "$WORK/menu.cfg" -extract "${MENU}stdmenu.cfg" "$WORK/stdmenu.cfg" >/dev/null 2>&1
 chmod u+w "$WORK"/*
 
 echo ">> building payload"
@@ -116,6 +120,12 @@ fi
 # endings).
 sed -i 's/^timeout 0\(\r\?\)$/timeout 100\1/' "$WORK/isolinux.cfg"
 grep -q '^timeout 100' "$WORK/isolinux.cfg" || { echo "could not set the BIOS menu timeout"; exit 1; }
+# BIOS menu title and highlight colour; the splash (image/iso/splash.png,
+# 640x480) replaces Debian's for both the BIOS menu and GRUB.
+# (Debian's title starts with a BEL character and may end in CR.)
+sed -i 's/^menu title.*Debian GNU\/Linux installer menu[^[:cntrl:]]*\([[:cntrl:]]\?\)$/menu title Bentara OS installer\1/' "$WORK/menu.cfg"
+sed -i 's/#76a1d0ff/#ff0b4fcf/g' "$WORK/stdmenu.cfg"
+grep -q '^menu title Bentara OS' "$WORK/menu.cfg" || { echo "could not set the BIOS menu title"; exit 1; }
 # UEFI: keep the stock font/theme preamble, replace the entries.
 sed '/^menuentry /,$d' "$WORK/grub.cfg" > "$WORK/grub-fwos.cfg"
 cat "$WORK/grub-menu.cfg" >> "$WORK/grub-fwos.cfg"
@@ -126,10 +136,11 @@ for f in "$WORK/txt.cfg" "$WORK/grub-fwos.cfg"; do
 	fi
 done
 
-MAP=(-map "$WORK/grub-fwos.cfg" /boot/grub/grub.cfg -map "$WORK/initrd.gz" "${BOOT}initrd.gz")
+MAP=(-map "$WORK/grub-fwos.cfg" /boot/grub/grub.cfg -map "$WORK/initrd.gz" "${BOOT}initrd.gz"
+	-map "$WORK/menu.cfg" "${MENU}menu.cfg" -map "$WORK/stdmenu.cfg" "${MENU}stdmenu.cfg" -map "$HERE/splash.png" "${MENU}splash.png")
 if [ "$KIND" = online ]; then
 	MAP+=(-map "$WORK/txt.cfg" /txt.cfg -map "$WORK/isolinux.cfg" /isolinux.cfg
-		-volid "FWOS_$(echo "$VERSION" | tr -c 'A-Za-z0-9\n' '_')")
+		-volid "BENTARA_$(echo "$VERSION" | tr -c 'A-Za-z0-9\n' '_')")
 else
 	# netinst's menu.cfg includes gtk.cfg first (the default entry), then
 	# txt.cfg: put the fwos entries first and drop the stock "Install".

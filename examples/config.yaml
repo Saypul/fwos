@@ -5,7 +5,7 @@
 # Adjust every address to your network before applying.
 
 system:
-  hostname: fwos
+  hostname: bentara
   dns: [10.255.0.1]
 
 # Who may reach SSH / the web UI on the firewall itself.

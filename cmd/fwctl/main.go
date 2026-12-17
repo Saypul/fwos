@@ -18,6 +18,7 @@ import (
 
 	"fwos/internal/apply"
 	"fwos/internal/blocklist"
+	"fwos/internal/brand"
 	"fwos/internal/config"
 	"fwos/internal/netinfo"
 	"fwos/internal/render"
@@ -32,7 +33,7 @@ var version = "dev"
 // updateRepo is where 'fwctl update' looks for releases.
 const updateRepo = "Saypul/fwos"
 
-const usage = `fwctl - fwos firewall control
+const usage = `fwctl - Bentara OS (fwos) firewall control
 
   fwctl validate [-c file]        check the candidate config
   fwctl render   [-c file] [-o dir]  print the ruleset, or write all files to dir
@@ -222,7 +223,7 @@ func updateCmd(a *apply.Applier, check, force, setToken bool, tag string) error 
 	if err := a.Run("systemctl", "try-restart", "fwos-web.service"); err != nil {
 		return err
 	}
-	fmt.Printf("fwos %s installed. Ruleset changes of the new version take effect on the next apply (panel: Terapkan, or 'fwctl apply').\n", r.Version())
+	fmt.Printf(brand.Name+" %s installed. Ruleset changes of the new version take effect on the next apply (panel: Terapkan, or 'fwctl apply').\n", r.Version())
 	return nil
 }
 

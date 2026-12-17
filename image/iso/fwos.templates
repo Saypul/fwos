@@ -1,7 +1,7 @@
 Template: fwos/mgmt-allow
 Type: string
-Description: Jaringan yang boleh mengakses SSH dan panel web fwos:
- IP yang baru Anda isi menjadi IP tetap fwos. SSH dan panel web
+Description: Jaringan yang boleh mengakses SSH dan panel web Bentara OS:
+ IP yang baru Anda isi menjadi IP tetap perangkat ini. SSH dan panel web
  (https://<ip>:8443) hanya bisa dibuka dari jaringan di bawah ini.
  .
  Tulis dalam format CIDR, pisahkan dengan koma bila lebih dari satu.
@@ -9,7 +9,7 @@ Description: Jaringan yang boleh mengakses SSH dan panel web fwos:
 
 Template: fwos/web-password
 Type: password
-Description: Password admin panel web fwos:
+Description: Password admin panel web Bentara OS:
  Dipakai untuk login ke panel web. Minimal 10 karakter.
  Password root (untuk console dan SSH) tetap yang tadi Anda isi.
 

@@ -15,8 +15,8 @@ Jika ada yang gagal, kirim: langkah ke berapa, foto/salinan layar, dan output pe
 
 | # | Cek | Harapan |
 |---|---|---|
-| 1.1 | Boot ISO (BIOS) | Menu "Debian GNU/Linux installer", entri **Install fwos** terpilih, jalan sendiri setelah 10 detik |
-| 1.2 | Boot ISO (UEFI) | Menu GRUB dengan 4 entri fwos, default *Install fwos* setelah 10 detik |
+| 1.1 | Boot ISO (BIOS) | Splash biru Bentara OS, judul "Bentara OS installer", entri **Install Bentara OS** terpilih, jalan sendiri setelah 10 detik |
+| 1.2 | Boot ISO (UEFI) | Menu GRUB dengan splash Bentara dan 4 entri, default *Install Bentara OS* setelah 10 detik |
 | 1.3 | Instalasi berjalan | Bahasa, keyboard, zona waktu, mirror **tidak** ditanyakan |
 | 1.4 | ⚠️ Pilih NIC | Hanya bila >1 NIC: daftar NIC muncul, pilih NIC manajemen |
 | 1.5 | ⚠️ Jaringan | Ditanya **IP address**, gateway, name server. Isi IP tetap fwos, mis. `192.168.1.50/24` |
@@ -30,7 +30,7 @@ Jika ada yang gagal, kirim: langkah ke berapa, foto/salinan layar, dan output pe
 | 1.13 | ⚠️ Pertanyaan lain | Catat **setiap** layar yang muncul selain di atas (mode priority=high bisa memunculkan pertanyaan tak terduga) |
 | 1.14 | Selesai | Reboot otomatis ke sistem terpasang (lepas ISO bila boot ke installer lagi) |
 
-Entri *Install fwos, IP dari DHCP*: langkah 1.5 dilewati, IP dari DHCP dipakai.
+Entri *Install Bentara OS, IP dari DHCP*: langkah 1.5 dilewati, IP dari DHCP dipakai.
 
 Setelah ISO offline terpasang: `apt-cache policy suricata` dan `cat /etc/apt/sources.list.d/debian.sources` → sumber online `deb.debian.org` sudah terisi untuk update nanti.
 

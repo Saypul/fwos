@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"fwos/internal/apply"
+	"fwos/internal/brand"
 	"fwos/internal/config"
 	"fwos/internal/netinfo"
 	"fwos/internal/render"
@@ -32,7 +33,7 @@ type Answers struct {
 // Spamhaus blocklist with auto-ban, WireGuard and IDS off.
 func Build(a Answers) (*config.Config, error) {
 	c := &config.Config{
-		System:     config.System{Hostname: "fwos", DNS: a.DNS},
+		System:     config.System{Hostname: brand.Hostname, DNS: a.DNS},
 		Management: config.Management{Allow: []string{"admin"}, SSH: true, WebPort: 8443},
 		Interfaces: []config.Interface{{Name: "mgmt", Dev: a.Dev, Zone: "mgmt", Addresses: []string{a.Addr}}},
 		Objects: []config.Object{
@@ -209,11 +210,11 @@ func Run(e Env) error {
 	a := e.Applier
 	passFile := filepath.Join(a.StateDir(), "admin.pass")
 	if _, err := os.Stat(a.RunningPath()); err == nil {
-		e.printf("fwos sudah dikonfigurasi. Ubah lewat web UI atau 'fwctl apply'.\n")
+		e.printf(brand.Name + " sudah dikonfigurasi. Ubah lewat web UI atau 'fwctl apply'.\n")
 		return nil
 	}
 
-	e.printf("\n=== fwos: setup awal ===\n\n")
+	e.printf("\n=== %s: setup awal ===\n\n", brand.Name)
 	if c, err := config.Load(a.CandidatePath()); err == nil {
 		e.printf("Konfigurasi bawaan ditemukan di %s.\n", a.CandidatePath())
 		if err := e.ensurePassword(passFile); err != nil {
@@ -233,10 +234,10 @@ func Run(e Env) error {
 		}
 		e.printf("  %-10s %s  %s\n", n.Dev, n.MAC, state)
 	}
-	e.printf("\nIsi alamat manajemen fwos: IP ini dipakai untuk SSH dan panel web.\n")
+	e.printf("\nIsi alamat manajemen perangkat: IP ini dipakai untuk SSH dan panel web.\n")
 	e.printf("Interface lain, zona, rule, VPN dan IDS diatur nanti lewat panel web.\n")
 	if e.Detected.Addr != "" {
-		e.printf("Installer tadi memakai IP %s; tekan Enter untuk menjadikannya IP tetap fwos.\n", e.Detected.Addr)
+		e.printf("Installer tadi memakai IP %s; tekan Enter untuk menjadikannya IP tetap perangkat ini.\n", e.Detected.Addr)
 		e.printf("(Jika IP itu dari DHCP, reservasikan di server DHCP agar tidak dipakai perangkat lain.)\n")
 	}
 	e.printf("Tekan Enter untuk memakai nilai di dalam [kurung].\n\n")
@@ -299,7 +300,7 @@ func (e Env) questions() (Answers, error) {
 	if a.Dev != defDev {
 		defAddr = ""
 	}
-	step(&a.Addr, "IP fwos (CIDR, mis. 192.168.1.10/24)", defAddr, checkCIDRHost)
+	step(&a.Addr, "IP perangkat (CIDR, mis. 192.168.1.10/24)", defAddr, checkCIDRHost)
 	if err != nil {
 		return a, err
 	}

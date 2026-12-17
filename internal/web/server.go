@@ -25,6 +25,7 @@ import (
 
 	"fwos/internal/apply"
 	"fwos/internal/blocklist"
+	"fwos/internal/brand"
 	"fwos/internal/config"
 	"fwos/internal/ids"
 	"fwos/internal/render"
@@ -34,7 +35,7 @@ import (
 var assets embed.FS
 
 // Brand is the product name shown in the panel.
-const Brand = "Bentara OS"
+const Brand = brand.Name
 
 type Server struct {
 	a     *apply.Applier
