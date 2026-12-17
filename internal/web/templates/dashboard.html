@@ -30,8 +30,8 @@
 </section>
 
 <section class="panel">
-  <h2 class="panel-title">Keamanan</h2>
-  <div class="kpis c3">
+  <h2 class="panel-title">Firewall</h2>
+  <div class="kpis">
     <a class="kpi" href="/rules"><span class="kpi-label">Rule aktif</span><b class="kpi-value">{{$d.Rules}}</b><span class="kpi-note">dari {{len .Cfg.Rules}} rule</span></a>
     <a class="kpi" href="/logs"><span class="kpi-label">Di-drop (forward)</span><b class="kpi-value">{{$d.DropFwd.Packets}}</b><span class="kpi-note">{{bytes $d.DropFwd.Bytes}} sejak ruleset dimuat</span></a>
     <a class="kpi" href="/logs"><span class="kpi-label">Di-drop (ke firewall)</span><b class="kpi-value">{{$d.DropIn.Packets}}</b><span class="kpi-note">{{bytes $d.DropIn.Bytes}} sejak ruleset dimuat</span></a>
@@ -43,6 +43,12 @@
     <a class="kpi" href="/ids"><span class="kpi-label">IDS / IPS</span>
       {{if $d.IDS.Enabled}}{{if $d.IDS.Active}}<b class="kpi-value good">Aktif</b>{{else}}<b class="kpi-value bad">Mati</b>{{end}}<span class="kpi-note">mode {{$d.IDS.Mode}} · {{$d.IDS.Rules}} rule</span>
       {{else}}<b class="kpi-value off">Nonaktif</b><span class="kpi-note">aktifkan di menu IDS</span>{{end}}</a>
+    <a class="kpi" href="/ddos"><span class="kpi-label">Anti-DDoS</span>
+      {{if $d.DDoS.Active}}<b class="kpi-value">{{$d.DDoSDrops}}<small>paket ditahan</small></b><span class="kpi-note">{{$d.Attackers}} sumber penyerang · 10 menit</span>
+      {{else}}<b class="kpi-value off">Nonaktif</b><span class="kpi-note">aktifkan di menu Anti-DDoS</span>{{end}}</a>
+    <a class="kpi" href="/ddos"><span class="kpi-label">Tabel koneksi</span><b class="kpi-value">{{$d.CtPct}}<small>%</small></b>
+      <span class="meter" role="img" aria-label="{{$d.CtPct}} persen"><meter min="0" max="100" low="70" high="90" optimum="0" value="{{$d.CtPct}}"></meter></span>
+      <span class="kpi-note">{{$d.CtCount}} / {{$d.CtMax}} koneksi</span></a>
   </div>
 </section>
 

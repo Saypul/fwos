@@ -33,7 +33,8 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **Jaringan** | Interface (VLAN, MTU, beberapa alamat), routing statis, hostname & DNS lewat form; deteksi NIC; ganti nama zona otomatis memperbarui semua referensi. |
 | **Aman diubah** | Konfigurasi *kandidat* vs *berjalan* dengan diff; **commit-confirm** (rollback otomatis bila tidak dikonfirmasi, juga setelah reboot); akses manajemen tidak bisa terkunci oleh rule sendiri. |
 | **Monitoring** | Dashboard, grafik trafik RX/TX per interface (1 jam / 24 jam), viewer log drop real-time dengan filter dan "teratas". |
-| **Blocklist** | Feed (Spamhaus DROP, FireHOL, dll.) diperbarui otomatis, blokir manual seketika (juga dari halaman Log), **auto-ban scanner** di kernel. Di-drop sebelum conntrack. |
+| **Anti-DDoS** | Batas per IP sumber untuk SYN flood, koneksi bersamaan, UDP dan ICMP flood; batas khusus dan total per port; buang paket TCP tidak valid, bogon dan spoofing; pelanggar berulang otomatis di-ban; daftar penyerang teratas dan pemakaian tabel koneksi di panel. |
+| **Blocklist** | Feed (Spamhaus DROP, FireHOL, dll.) diperbarui otomatis, blokir manual seketika (juga dari halaman Log), **auto-ban scanner** di kernel. Di-drop sebelum conntrack. **Halaman blokir** untuk klien yang membuka situs terblokir. |
 | **VPN** | WireGuard untuk HP/laptop dan site-to-site; tambah peer dari web dengan **QR code**; zona `vpn` sendiri; peer baru tanpa memutus tunnel lain. |
 | **IDS / IPS** | Suricata 7 + ET Open; mode pasif (alert) atau inline NFQUEUE **fail-open**; update rule otomatis & reload live; matikan signature / blokir sumber dari tabel alert. |
 | **Instalasi** | ISO online (±70 MB) dan **offline** (±850 MB, tanpa internet, dengan firmware untuk bare metal); installer memilih NIC & disk, menanyakan IP manajemen, akses dan password langkah demi langkah; boot pertama langsung aktif. |
@@ -220,6 +221,35 @@ fwctl blocklist del situs-judi.example
 fwctl blocklist unban 198.51.100.50
 ```
 
+### Halaman blokir
+
+Dengan `blocklist.block_page: true` (Blocklist → Pengaturan), klien internal yang membuka web yang IP atau domainnya ada di blokir manual (dan di feed, bila `outbound: true`):
+- **HTTP** dialihkan ke halaman "Situs ini diblokir" dari firewall (port 8081, hanya bisa dicapai lewat pengalihan ini), berisi alamat, alasan (mis. domain dan keterangannya) dan waktu.
+- **HTTPS** langsung diputus dengan TCP reset sehingga browser gagal seketika, tidak menunggu timeout. Menampilkan halaman untuk HTTPS butuh SSL inspection (sertifikat firewall dipasang di setiap klien); tanpa itu browser hanya akan menampilkan peringatan sertifikat.
+
+## Anti-DDoS
+
+Menu **Firewall → Anti-DDoS** atau bagian `ddos:` di `config.yaml`. Berlaku untuk trafik yang masuk dari `ddos.zones` (sisi internet), per IP sumber:
+
+| Proteksi | Tempat | Nilai bawaan |
+|---|---|---|
+| Paket TCP tidak valid (null, xmas, SYN+FIN, SYN+RST) | prerouting, sebelum conntrack | aktif |
+| Sumber bogon (0/8, 127/8, 169.254/16, multicast, TEST-NET, …; **bukan** IP privat) | sebelum conntrack | aktif |
+| Anti-spoofing: sumber harus bisa dirouting kembali lewat interface yang sama | sebelum conntrack | aktif |
+| SYN flood: koneksi TCP baru per detik | sebelum conntrack, jadi tabel koneksi tidak terisi | 100/detik |
+| Batas per layanan: per IP dan total untuk port tertentu (mis. SSH 5/detik, HTTPS 200/detik dengan total 5.000/detik) | sebelum conntrack | — |
+| Koneksi bersamaan | setelah conntrack | 1.000 |
+| UDP flood: paket UDP tanpa balasan per detik | setelah conntrack (balasan dari internet tidak terhitung) | 1.000/detik |
+| ICMP flood | setelah conntrack | 20/detik |
+| Ban pelanggar berulang ke auto-ban (lama ban = `blocklist.auto.ban_minutes`) | — | setelah 600 paket ditahan per menit |
+
+Pengaman: subnet firewall, route internal, `management.allow` (kecuali `0.0.0.0/0`) dan `ddos.allow` tidak pernah dibatasi. Subnet link internet sendiri **tidak** dikecualikan, hanya IP gateway-nya (VyOS), karena tetangga di subnet itu sama tidak tepercayanya dengan internet. Saat aktif, `tcp_synack_retries`, `tcp_max_syn_backlog` dan timeout SYN conntrack ikut disetel, dan `conntrack_max` bisa diperbesar.
+
+Halaman Anti-DDoS menampilkan paket yang ditahan per jenis, **penyerang teratas** 10 menit terakhir (dengan tombol blokir 24 jam) dan pemakaian tabel koneksi. Keterbatasan:
+- Serangan yang lebih besar dari bandwidth link internet memenuhi link sebelum sampai ke firewall; itu harus ditangani di hulu (ISP, scrubbing center, CDN).
+- Banyak pengguna di balik satu IP publik (NAT kantor/CGNAT) berbagi satu batas; naikkan batas atau tambahkan IP-nya ke `ddos.allow`.
+- Matikan anti-spoofing bila routing asimetris (trafik masuk dan keluar lewat jalur berbeda).
+
 ## VPN WireGuard
 
 Akses remote (HP, laptop) dan site-to-site. `wg0` menjadi zona tersendiri (default `vpn`), sehingga apa yang boleh diakses klien VPN diatur dengan rule biasa (`from: vpn`).
@@ -365,5 +395,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] WireGuard untuk akses remote dan site-to-site
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
+- [x] Anti-DDoS (batas per IP, per layanan, anti-spoofing, ban otomatis)
+- [x] Halaman blokir untuk situs di blocklist
 - [x] ISO installer (Debian 13 netboot + preseed + wizard setup awal)
 - [ ] Image qcow2 siap pakai untuk Proxmox

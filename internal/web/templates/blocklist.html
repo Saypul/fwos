@@ -95,6 +95,7 @@ Domain di-resolve ke IP lewat DNS firewall dan diperbarui tiap 5 menit. Subdomai
       {{$z := .Zones}}{{range $.Cfg.Zones}}<label class="check"><input type="checkbox" name="zones" value="{{.}}" {{if has $z .}}checked{{end}}> {{.}}</label>{{end}}
     </fieldset>
     <label class="check"><input type="checkbox" name="outbound" {{if .Outbound}}checked{{end}}> Blokir juga koneksi keluar ke alamat di feed</label>
+    <label class="check wide"><input type="checkbox" name="block_page" {{if .BlockPage}}checked{{end}}> Halaman blokir: klien yang membuka web yang diblokir melihat halaman "Situs diblokir" (HTTP) atau langsung gagal tanpa menunggu (HTTPS)</label>
     <label>Update feed tiap (jam)<input name="update_hours" type="number" min="1" value="{{.UpdateHours}}"></label>
     <label class="check"><input type="checkbox" name="auto" {{if .Auto.Enabled}}checked{{end}}> Auto-ban aktif</label>
     <label>Auto-ban: batas koneksi terblokir per menit<input name="threshold" type="number" min="1" value="{{.Auto.Threshold}}"></label>

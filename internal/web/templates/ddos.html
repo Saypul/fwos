@@ -1,0 +1,102 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}
+<div class="page-head">
+  <div>
+    <h1>Anti-DDoS</h1>
+    <p class="muted">Membatasi flood dari zona internet per IP sumber, sebelum trafik mencapai rule dan server di belakang firewall. Subnet firewall, route internal, <code>management.allow</code> dan daftar pengecualian tidak pernah dibatasi.</p>
+  </div>
+  {{if $d.Run.Active}}<span class="state ok"><span class="dot"></span>Aktif di zona {{join $d.Run.Zones ", "}}</span>
+  {{else}}<span class="state warn"><span class="dot"></span>Nonaktif</span>{{end}}
+</div>
+
+{{if not $d.Run.Active}}
+<p class="flash warn">Anti-DDoS belum aktif pada konfigurasi yang berjalan. Pilih zona internet di <a href="#settings">Pengaturan</a>, simpan, lalu Terapkan. Nilai bawaan sudah aman untuk jaringan kantor pada umumnya.</p>
+{{end}}
+
+<section class="panel">
+  <h2 class="panel-title">Ringkasan</h2>
+  <div class="kpis">
+    <div class="kpi"><span class="kpi-label">Paket ditahan</span><b class="kpi-value">{{$d.Total}}</b><span class="kpi-note">semua jenis, sejak ruleset dimuat</span></div>
+    <div class="kpi"><span class="kpi-label">Sumber penyerang</span><b class="kpi-value">{{len $d.Offenders}}</b><span class="kpi-note">10 menit terakhir</span></div>
+    <a class="kpi" href="/blocklist"><span class="kpi-label">Auto-ban aktif</span><b class="kpi-value">{{$d.Bans}}</b><span class="kpi-note">{{if $d.Run.Ban}}pelanggar berulang di-ban {{$d.BanMinutes}} menit{{else}}ban pelanggar nonaktif{{end}}</span></a>
+    <div class="kpi"><span class="kpi-label">Tabel koneksi (conntrack)</span><b class="kpi-value">{{$d.CtPct}}<small>%</small></b>
+      <span class="meter" role="img" aria-label="{{$d.CtPct}} persen"><meter min="0" max="100" low="70" high="90" optimum="0" value="{{$d.CtPct}}"></meter></span>
+      <span class="kpi-note">{{$d.CtCount}} / {{$d.CtMax}} koneksi</span></div>
+  </div>
+</section>
+
+<div class="split even">
+  <section class="panel">
+    <div class="panel-head"><h2 class="panel-title">Ditahan per jenis</h2></div>
+    <div class="table-wrap flush"><table>
+    <thead><tr><th>Jenis</th><th>Keterangan</th><th class="num">Paket</th><th class="num">Data</th></tr></thead>
+    <tbody>{{range $d.Kinds}}<tr><td><b>{{.Label}}</b></td><td class="muted">{{.Note}}</td><td class="num">{{.Packets}}</td><td class="num">{{bytes .Bytes}}</td></tr>{{end}}</tbody>
+    </table></div>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h2 class="panel-title">Penyerang teratas</h2><span class="muted small">10 menit terakhir</span></div>
+    <div class="table-wrap flush"><table>
+    <thead><tr><th>IP sumber</th><th class="num">Paket</th><th class="num">Data</th><th></th></tr></thead>
+    <tbody>
+    {{range $d.Offenders}}
+    <tr><td><code>{{.Addr}}</code></td><td class="num">{{.Packets}}</td><td class="num">{{bytes .Bytes}}</td>
+      <td class="ops"><form method="post" action="/ddos/block" data-confirm="Blokir {{.Addr}} selama 24 jam?"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="addr" value="{{.Addr}}"><input type="hidden" name="duration" value="24h"><input type="hidden" name="comment" value="Anti-DDoS"><button class="ghost danger">Blokir 24 jam</button></form></td></tr>
+    {{else}}<tr><td colspan="4" class="muted">Tidak ada sumber yang ditahan.</td></tr>{{end}}
+    </tbody></table></div>
+  </section>
+</div>
+
+{{with .Cfg.DDoS}}{{$active := .Active}}
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Batas per layanan</h2></div>
+  <p class="panel-note muted">Port dengan batas sendiri menggantikan batas SYN umum: misalnya SSH lebih ketat, web lebih longgar. <b>Total</b> membatasi semua sumber bersama-sama untuk port itu (0 = tanpa batas total).</p>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Protokol</th><th>Port</th><th class="num">Per IP / detik</th><th class="num">Total / detik</th><th>Keterangan</th><th></th></tr></thead>
+  <tbody>
+  {{range .Services}}
+  <tr><td><span class="tag">{{.Proto}}</span></td><td><code>{{.Port}}</code></td><td class="num">{{.Rate}}</td><td class="num">{{if .Total}}{{.Total}}{{else}}<span class="muted">-</span>{{end}}</td><td>{{.Comment}}</td>
+    <td class="ops"><form method="post" action="/ddos/services/{{.Proto}}-{{.Port}}/delete" data-confirm="Hapus batas {{.Proto}}/{{.Port}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form></td></tr>
+  {{else}}<tr><td colspan="6" class="muted">Belum ada. Semua port TCP memakai batas SYN umum.</td></tr>{{end}}
+  </tbody></table></div>
+  <form class="form inline-form panel-foot" method="post" action="/ddos/services/add">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <label>Protokol<select name="proto"><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
+    <label>Port<input name="port" required placeholder="443 atau 8000-8100" pattern="[0-9]{1,5}(-[0-9]{1,5})?"></label>
+    <label>Per IP / detik<input name="rate" type="number" min="1" required placeholder="TCP: koneksi baru, UDP: paket"></label>
+    <label>Total / detik<input name="total" type="number" min="0" placeholder="0"></label>
+    <label class="grow">Keterangan<input name="comment" maxlength="120"></label>
+    <button>Tambah</button>
+  </form>
+</section>
+
+<section class="panel" id="settings">
+  <div class="panel-head"><h2 class="panel-title">Pengaturan</h2></div>
+  <form class="form panel-body" method="post" action="/ddos/settings">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <fieldset class="wide"><legend>Lindungi trafik yang masuk dari zona <small class="muted">zona ke internet; kosong = Anti-DDoS mati</small></legend>
+        {{$z := .Zones}}{{range $.Cfg.Zones}}<label class="check"><input type="checkbox" name="zones" value="{{.}}" {{if has $z .}}checked{{end}}> {{.}}</label>{{end}}
+      </fieldset>
+      <label>Koneksi TCP baru per detik per IP<input name="syn_rate" type="number" min="1" value="{{.SynRate}}"></label>
+      <label>Koneksi bersamaan per IP<input name="conn_limit" type="number" min="1" value="{{.ConnLimit}}"></label>
+      <label>Paket UDP tanpa balasan per detik per IP<input name="udp_rate" type="number" min="1" value="{{.UDPRate}}"></label>
+      <label>Paket ICMP per detik per IP<input name="icmp_rate" type="number" min="1" value="{{.ICMPRate}}"></label>
+      <label class="check"><input type="checkbox" name="bad_tcp" {{if or .BadTCP (not $active)}}checked{{end}}> Buang paket TCP tidak valid (null, xmas, SYN+FIN, SYN+RST)</label>
+      <label class="check"><input type="checkbox" name="bogons" {{if or .Bogons (not $active)}}checked{{end}}> Buang sumber bogon (0/8, 127/8, 169.254/16, multicast, TEST-NET…)</label>
+      <label class="check"><input type="checkbox" name="anti_spoof" {{if or .AntiSpoof (not $active)}}checked{{end}}> Anti-spoofing: sumber harus bisa dirouting kembali lewat interface yang sama</label>
+      <label class="check"><input type="checkbox" name="ban" {{if or .Ban (not $active)}}checked{{end}}> Ban pelanggar berulang ke auto-ban</label>
+      <label>Ban setelah paket ditahan per menit<input name="ban_after" type="number" min="1" value="{{.BanAfter}}"></label>
+      <label>Ukuran tabel koneksi <small class="muted">0 = bawaan kernel</small><input name="conntrack_max" type="number" min="0" value="{{.ConntrackMax}}"></label>
+      <label class="wide">Pengecualian <small class="muted">IP/CIDR/objek yang tidak pernah dibatasi, pisahkan dengan koma</small><input name="allow" value="{{join .Allow ", "}}"></label>
+    </div>
+    <div class="row"><button>Simpan</button></div>
+  </form>
+</section>
+{{end}}
+
+<details class="card help">
+  <summary>Batasan Anti-DDoS di firewall</summary>
+  <p>Firewall hanya bisa menahan serangan yang masih muat di link internet. Serangan volumetrik yang lebih besar dari bandwidth uplink memenuhi link sebelum paket sampai ke firewall; itu harus ditangani di hulu (layanan anti-DDoS ISP, scrubbing center, atau CDN seperti Cloudflare untuk web).</p>
+  <p>Anti-spoofing memakai routing: jika jaringan memakai routing asimetris (trafik masuk dan keluar lewat jalur berbeda), matikan opsi itu. Klien di belakang NAT bersama (satu IP publik untuk banyak orang) berbagi satu batas per IP; naikkan batas atau tambahkan IP-nya ke pengecualian bila perlu.</p>
+</details>
+{{end}}

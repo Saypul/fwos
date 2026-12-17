@@ -31,7 +31,46 @@ type Config struct {
 	Blocklist  Blocklist   `yaml:"blocklist,omitempty"`
 	WireGuard  WireGuard   `yaml:"wireguard,omitempty"`
 	IDS        IDS         `yaml:"ids,omitempty"`
+	DDoS       DDoS        `yaml:"ddos,omitempty"`
 }
+
+// DDoS limits floods arriving on Zones (the internet-facing side). Rates
+// are per source IP; the firewall's own networks, management.allow,
+// blocklist.allow and Allow are exempt from the limits. Nothing here helps
+// once the uplink itself is saturated: that needs filtering upstream.
+type DDoS struct {
+	Zones     []string `yaml:"zones,omitempty"`      // empty = off
+	SynRate   int      `yaml:"syn_rate,omitempty"`   // new TCP connections per second
+	ConnLimit int      `yaml:"conn_limit,omitempty"` // concurrent connections
+	UDPRate   int      `yaml:"udp_rate,omitempty"`   // packets per second of unanswered UDP flows
+	ICMPRate  int      `yaml:"icmp_rate,omitempty"`  // new ICMP packets per second
+	// Services override SynRate for single ports and can cap a port's
+	// total rate.
+	Services []DDoSService `yaml:"services,omitempty"`
+	// BadTCP drops impossible TCP flag combinations (null, xmas, SYN+FIN,
+	// SYN+RST), Bogons drops reserved source addresses and AntiSpoof drops
+	// sources the firewall would not route back out the same interface.
+	BadTCP    bool `yaml:"bad_tcp,omitempty"`
+	Bogons    bool `yaml:"bogons,omitempty"`
+	AntiSpoof bool `yaml:"anti_spoof,omitempty"`
+	// Ban puts sources that keep exceeding the limits (BanAfter dropped
+	// packets per minute) on the auto-ban list for blocklist.auto.ban_minutes.
+	Ban      bool     `yaml:"ban,omitempty"`
+	BanAfter int      `yaml:"ban_after,omitempty"`
+	Allow    []string `yaml:"allow,omitempty"`
+	// ConntrackMax raises the kernel connection table size (0 = kernel default).
+	ConntrackMax int `yaml:"conntrack_max,omitempty"`
+}
+
+type DDoSService struct {
+	Proto   string `yaml:"proto"`           // tcp | udp
+	Port    string `yaml:"port"`            // 443 or 8000-8100
+	Rate    int    `yaml:"rate"`            // per source: new connections (tcp) or packets (udp) per second
+	Total   int    `yaml:"total,omitempty"` // all sources together, 0 = no cap
+	Comment string `yaml:"comment,omitempty"`
+}
+
+func (d DDoS) Active() bool { return len(d.Zones) > 0 }
 
 // IDS runs Suricata. In "ids" mode it listens passively (af-packet) on the
 // interfaces of Zones; in "ips" mode forwarded traffic entering or leaving
@@ -133,8 +172,12 @@ func (w WireGuard) NextPeerAddress(v6 bool) (netip.Prefix, error) {
 // Feeds and the scan auto-ban only watch Zones (the internet-facing side);
 // manual blocks apply everywhere.
 type Blocklist struct {
-	Zones       []string `yaml:"zones,omitempty"`
-	Outbound    bool     `yaml:"outbound,omitempty"`
+	Zones    []string `yaml:"zones,omitempty"`
+	Outbound bool     `yaml:"outbound,omitempty"`
+	// BlockPage sends web requests to blocked destinations to the
+	// firewall's "site blocked" page (HTTP) or resets them at once (HTTPS)
+	// instead of letting them time out.
+	BlockPage   bool     `yaml:"block_page,omitempty"`
 	Feeds       []Feed   `yaml:"feeds,omitempty"`
 	UpdateHours int      `yaml:"update_hours,omitempty"`
 	Allow       []string `yaml:"allow,omitempty"`
@@ -276,6 +319,15 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Blocklist.Auto.BanMinutes == 0 {
 		c.Blocklist.Auto.BanMinutes = 60
+	}
+	d := &c.DDoS
+	for _, v := range []struct {
+		f   *int
+		def int
+	}{{&d.SynRate, 100}, {&d.ConnLimit, 1000}, {&d.UDPRate, 1000}, {&d.ICMPRate, 20}, {&d.BanAfter, 600}} {
+		if *v.f == 0 {
+			*v.f = v.def
+		}
 	}
 	if c.IDS.Mode == "" {
 		c.IDS.Mode = "ids"
@@ -575,8 +627,12 @@ func (c *Config) Validate() error {
 	if !bl.Active() && (len(bl.Feeds) > 0 || bl.Auto.Enabled) {
 		add("blocklist: feeds/auto need at least one zone in blocklist.zones")
 	}
+	if c.Management.WebPort == BlockPagePort || c.Management.WebPort == 80 {
+		add("management.web_port %d is reserved", c.Management.WebPort)
+	}
 	c.validateWireGuard(add, zones)
 	c.validateIDS(add, zones)
+	c.validateDDoS(add, zones)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
@@ -763,6 +819,9 @@ func (c *Config) ZoneRefs(zone string) []string {
 	if slices.Contains(c.WireGuard.ListenZones, zone) {
 		refs = append(refs, "wireguard.listen_zones")
 	}
+	if slices.Contains(c.DDoS.Zones, zone) {
+		refs = append(refs, "ddos.zones")
+	}
 	return refs
 }
 
@@ -790,6 +849,11 @@ func (c *Config) RenameZone(old, new string) {
 	for i, z := range c.WireGuard.ListenZones {
 		if z == old {
 			c.WireGuard.ListenZones[i] = new
+		}
+	}
+	for i, z := range c.DDoS.Zones {
+		if z == old {
+			c.DDoS.Zones[i] = new
 		}
 	}
 }
@@ -874,6 +938,102 @@ func (c *Config) IDSHomeNet() []netip.Prefix {
 					out = append(out, q)
 				}
 			}
+		}
+	}
+	return out
+}
+
+// BlockPagePort is where the firewall serves the "site blocked" page; web
+// requests to blocked destinations are redirected to it.
+const BlockPagePort = 8081
+
+func (c *Config) validateDDoS(add func(string, ...any), zones map[string]bool) {
+	d := c.DDoS
+	if !d.Active() {
+		// Off: nothing renders; configs built in code (setup) lack defaults.
+		return
+	}
+	for _, z := range d.Zones {
+		if !zones[z] {
+			add("ddos.zones: unknown zone %q", z)
+		}
+	}
+	for _, v := range []struct {
+		name   string
+		n, max int
+	}{{"syn_rate", d.SynRate, 1000000}, {"conn_limit", d.ConnLimit, 1000000}, {"udp_rate", d.UDPRate, 10000000},
+		{"icmp_rate", d.ICMPRate, 100000}, {"ban_after", d.BanAfter, 10000000}} {
+		if v.n < 1 || v.n > v.max {
+			add("ddos.%s must be 1..%d", v.name, v.max)
+		}
+	}
+	if d.ConntrackMax != 0 && (d.ConntrackMax < 16384 || d.ConntrackMax > 16777216) {
+		add("ddos.conntrack_max must be 0 (kernel default) or 16384..16777216")
+	}
+	if _, err := c.ResolveAddrs(d.Allow); err != nil {
+		add("ddos.allow: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, s := range d.Services {
+		where := fmt.Sprintf("ddos service %s/%s", s.Proto, s.Port)
+		if s.Proto != "tcp" && s.Proto != "udp" {
+			add("%s: proto must be tcp or udp", where)
+		}
+		if err := validPort(s.Port); err != nil {
+			add("%s: port: %v", where, err)
+		}
+		if seen[s.Proto+"/"+s.Port] {
+			add("%s defined twice", where)
+		}
+		seen[s.Proto+"/"+s.Port] = true
+		if s.Rate < 1 || s.Rate > 10000000 {
+			add("%s: rate must be 1..10000000", where)
+		}
+		if s.Total < 0 || s.Total > 10000000 {
+			add("%s: total must be 0..10000000", where)
+		}
+		if !commentRe.MatchString(s.Comment) {
+			add("%s: comment contains forbidden characters", where)
+		}
+	}
+}
+
+// DDoSAllow is what the DDoS limits never apply to: like SafeAddrs, but
+// the subnets of the protected (internet-facing) interfaces only through
+// their gateways, since anything else on such a link, e.g. neighbours on
+// an ISP's shared subnet, is as untrusted as the rest of the internet.
+func (c *Config) DDoSAllow() []netip.Prefix {
+	outside := map[netip.Prefix]bool{}
+	for _, i := range c.Interfaces {
+		if !slices.Contains(c.DDoS.Zones, i.Zone) {
+			continue
+		}
+		for _, a := range i.Addresses {
+			if p, err := netip.ParsePrefix(a); err == nil {
+				outside[p.Masked()] = true
+			}
+		}
+	}
+	var out []netip.Prefix
+	for _, p := range c.SafeAddrs() {
+		// A management.allow of 0.0.0.0/0 must not exempt the whole internet.
+		if !outside[p] && p.Bits() > 0 {
+			out = append(out, p)
+		}
+	}
+	for _, r := range c.Routes {
+		if via, err := netip.ParseAddr(r.Via); err == nil {
+			for p := range outside {
+				if p.Contains(via) {
+					out = append(out, netip.PrefixFrom(via, via.BitLen()))
+				}
+			}
+		}
+	}
+	a, _ := c.ResolveAddrs(c.DDoS.Allow)
+	for _, p := range a {
+		if p.Bits() > 0 {
+			out = append(out, p)
 		}
 	}
 	return out

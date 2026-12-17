@@ -91,6 +91,7 @@ rules:
 blocklist:
   zones: [core]          # internet-facing side (towards VyOS)
   outbound: true         # also stop clients connecting to listed networks
+  block_page: true       # web to a blocked site: "site blocked" page (HTTP) or instant reset (HTTPS)
   update_hours: 6
   feeds:
     - name: spamhaus-drop
@@ -105,6 +106,25 @@ blocklist:
     enabled: true
     threshold: 20        # blocked new connections per minute before a ban
     ban_minutes: 60
+
+# Anti-DDoS: per-source limits on traffic arriving from the listed zones.
+# The firewall's own networks, the gateway on those zones, management.allow
+# and ddos.allow are exempt. An empty zones list turns it off.
+ddos:
+  zones: [core]
+  syn_rate: 100          # new TCP connections per second per source
+  conn_limit: 1000       # concurrent connections per source
+  udp_rate: 1000         # packets/s of unanswered UDP flows per source
+  icmp_rate: 20          # new ICMP packets per second per source
+  bad_tcp: true          # drop impossible TCP flag combinations
+  bogons: true           # drop reserved source addresses (not private ranges)
+  anti_spoof: true       # source must route back out the same interface; off for asymmetric routing
+  ban: true              # sources that keep exceeding the limits go to auto-ban
+  ban_after: 600         # ... after this many dropped packets per minute
+  conntrack_max: 0       # connection table size, 0 = kernel default
+  services:              # ports with their own limit instead of syn_rate
+    - { proto: tcp, port: "22", rate: 5, comment: SSH }
+  allow: []
 
 # WireGuard VPN. VyOS holds the public IP, so forward UDP 51820 on VyOS to
 # 10.255.0.2 (see README). wg0 becomes its own zone, "vpn", for rules.

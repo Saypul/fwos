@@ -42,6 +42,8 @@ type Server struct {
 	auth  *auth
 	mu    sync.Mutex // serialises candidate config edits
 	pages map[string]*template.Template
+	// blockedTpl is the stand-alone "site blocked" page.
+	blockedTpl *template.Template
 
 	traffic *sampler
 	journal journalFunc
@@ -81,7 +83,7 @@ func New(a *apply.Applier) (*Server, error) {
 	}
 	for _, n := range names {
 		base := filepath.Base(n)
-		if base == "layout.html" {
+		if base == "layout.html" || base == "blocked.html" {
 			continue
 		}
 		t, err := template.New("layout.html").Funcs(funcs).ParseFS(assets, "templates/layout.html", n)
@@ -89,6 +91,9 @@ func New(a *apply.Applier) (*Server, error) {
 			return nil, err
 		}
 		s.pages[strings.TrimSuffix(base, ".html")] = t
+	}
+	if s.blockedTpl, err = template.New("blocked.html").Funcs(funcs).ParseFS(assets, "templates/blocked.html"); err != nil {
+		return nil, err
 	}
 	return s, nil
 }
@@ -102,6 +107,7 @@ func (s *Server) ListenAndServe() error {
 	go s.traffic.run()
 	go s.blocklistLoop()
 	go s.idsLoop()
+	go s.serveBlockPage()
 	if s.UpdateRepo != "" {
 		go s.updateLoop()
 	}
@@ -125,8 +131,7 @@ func (s *Server) ListenAndServe() error {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	static, _ := fs.Sub(assets, "static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(staticFS())))
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.loginPost)
 
@@ -176,6 +181,11 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /wireguard", s.wireguardPage)
 	authed.HandleFunc("POST /wireguard/peers/add", s.wireguardAdd)
 	authed.HandleFunc("POST /wireguard/peers/{name}/{op}", s.wireguardPeerOp)
+	authed.HandleFunc("GET /ddos", s.ddosPage)
+	authed.HandleFunc("POST /ddos/settings", s.ddosSettings)
+	authed.HandleFunc("POST /ddos/services/add", s.ddosServiceAdd)
+	authed.HandleFunc("POST /ddos/services/{key}/delete", s.ddosServiceDelete)
+	authed.HandleFunc("POST /ddos/block", s.ddosBlock)
 	authed.HandleFunc("GET /system", s.systemPage)
 	authed.HandleFunc("POST /system/token", s.systemToken)
 	authed.HandleFunc("POST /system/check", s.systemCheck)
@@ -183,6 +193,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/", s.requireAuth(authed))
 
 	return secureHeaders(mux)
+}
+
+func staticFS() fs.FS {
+	static, _ := fs.Sub(assets, "static")
+	return static
 }
 
 func secureHeaders(h http.Handler) http.Handler {

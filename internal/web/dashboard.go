@@ -114,11 +114,22 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	bl := s.bl.Status()
 	cnt := ruleCounters()
+	var ddosDrops uint64
+	for _, k := range ddosKinds {
+		ddosDrops += cnt[k.ID].Packets
+	}
+	ctCount, ctMax := conntrackUsage()
+	ctPct := 0
+	if ctMax > 0 {
+		ctPct = min(100, ctCount*100/ctMax)
+	}
 	s.render(w, r, "dashboard", c, map[string]any{
 		"Sys": readSysInfo(), "Interfaces": rows, "Up": up, "Rules": rules,
 		"DropIn": cnt["default-input"], "DropFwd": cnt["default-forward"],
 		"Manual": len(bl.Manual), "Domains": len(bl.Domains), "Bans": len(s.bl.AutoBans()),
 		"BlockActive": run.Blocklist.Active(), "FeedDrops": cnt["bl-feed"].Packets,
 		"VPN": vpn, "IDS": ids, "Routes": run.Routes,
+		"DDoS": run.DDoS, "DDoSDrops": ddosDrops, "Attackers": len(s.ddosOffenders()),
+		"CtCount": ctCount, "CtMax": ctMax, "CtPct": ctPct,
 	})
 }

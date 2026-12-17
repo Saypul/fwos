@@ -157,6 +157,7 @@ func TestBlocklistRender(t *testing.T) {
 	}
 
 	c.Blocklist = config.Blocklist{UpdateHours: 6, Auto: config.AutoBan{Threshold: 20, BanMinutes: 60}}
+	c.DDoS = config.DDoS{} // its ban also adds to bl_auto
 	off, err := Nftables(c)
 	if err != nil {
 		t.Fatal(err)

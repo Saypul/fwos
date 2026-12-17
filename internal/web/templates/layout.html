@@ -31,12 +31,13 @@
     <a href="/logs"{{if eq .Page "logs"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#logs"/></svg><span>Log</span></a>
     <span class="group">Jaringan</span>
     <a href="/network"{{if eq .Page "network"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#network"/></svg><span>Interface &amp; routing</span></a>
+    <a href="/wireguard"{{if or (eq .Page "wireguard") (eq .Page "wg_peer")}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#vpn"/></svg><span>VPN WireGuard</span></a>
+    <span class="group">Firewall</span>
     <a href="/rules"{{if eq .Page "rules"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#rules"/></svg><span>Rules</span></a>
     <a href="/objects"{{if eq .Page "objects"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#objects"/></svg><span>Objek</span></a>
-    <span class="group">Keamanan</span>
+    <a href="/ddos"{{if eq .Page "ddos"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#ddos"/></svg><span>Anti-DDoS</span></a>
     <a href="/blocklist"{{if eq .Page "blocklist"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#blocklist"/></svg><span>Blocklist</span></a>
     <a href="/ids"{{if eq .Page "ids"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#ids"/></svg><span>IDS / IPS</span></a>
-    <a href="/wireguard"{{if or (eq .Page "wireguard") (eq .Page "wg_peer")}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#vpn"/></svg><span>VPN</span></a>
     <span class="group">Sistem</span>
     <a href="/apply"{{if eq .Page "apply"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#changes"/></svg><span>Perubahan</span>{{if .Dirty}}<span class="count">baru</span>{{end}}</a>
     <a href="/config"{{if eq .Page "config"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#config"/></svg><span>config.yaml</span></a>

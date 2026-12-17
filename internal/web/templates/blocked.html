@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Situs diblokir · {{brand}}</title>
+<link rel="icon" href="{{.Static}}favicon.svg" type="image/svg+xml">
+<script src="{{.Static}}theme.js"></script>
+<link rel="stylesheet" href="{{.Static}}style.css">
+</head>
+<body class="plain blocked">
+<header class="blocked-top"><span class="brand"><svg class="mark" aria-hidden="true"><use href="{{.Static}}icons.svg#mark"/></svg><span class="wordmark"><b>Bentara</b><span class="os">OS</span></span></span></header>
+<main class="blocked-main">
+  <section class="blocked-card">
+    <svg class="blocked-icon" aria-hidden="true"><use href="{{.Static}}icons.svg#blocklist"/></svg>
+    <p class="blocked-code">403 · Akses diblokir</p>
+    <h1>Situs ini diblokir oleh firewall</h1>
+    <p class="blocked-host">{{.Host}}</p>
+    <p>{{.Reason}}</p>
+    <dl class="blocked-facts">
+      <div><dt>Alamat</dt><dd>http://{{.Host}}{{.Path}}</dd></div>
+      <div><dt>Waktu</dt><dd>{{.Time}}</dd></div>
+      {{with .Hostname}}<div><dt>Firewall</dt><dd>{{.}}</dd></div>{{end}}
+    </dl>
+    <p class="muted small">Jika menurut Anda situs ini seharusnya tidak diblokir, hubungi administrator jaringan dan sebutkan alamat serta waktu di atas.</p>
+  </section>
+</main>
+</body>
+</html>

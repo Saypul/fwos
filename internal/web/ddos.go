@@ -1,0 +1,252 @@
+package web
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"fwos/internal/blocklist"
+	"fwos/internal/config"
+)
+
+// ddosKinds are the Anti-DDoS rule comments ("fwos:ddos-<kind>") with
+// their labels, in the order the page lists them.
+var ddosKinds = []struct{ ID, Label, Note string }{
+	{"ddos-syn", "SYN flood", "koneksi TCP baru melebihi batas per IP"},
+	{"ddos-svc", "Batas per layanan", "port dengan batas khusus"},
+	{"ddos-conn", "Koneksi bersamaan", "melebihi batas koneksi aktif per IP"},
+	{"ddos-udp", "UDP flood", "paket UDP tanpa balasan melebihi batas"},
+	{"ddos-icmp", "ICMP flood", "ping/ICMP melebihi batas"},
+	{"ddos-badtcp", "Paket TCP tidak valid", "kombinasi flag yang mustahil"},
+	{"ddos-bogon", "Sumber bogon", "alamat sumber yang tidak mungkin dari internet"},
+	{"ddos-spoof", "Spoofing", "sumber tidak sesuai jalur routing"},
+	{"ddos-ban", "Sumber yang di-ban", "pelanggar berulang"},
+}
+
+type ddosKind struct {
+	ID, Label, Note string
+	counter
+}
+
+type offender struct {
+	Addr    string
+	Packets uint64
+	Bytes   uint64
+	Expires int // seconds until it leaves the list
+}
+
+// ddosOffenders lists the sources the limits dropped in the last 10
+// minutes, most dropped packets first.
+func (s *Server) ddosOffenders() []offender {
+	var res []offender
+	for _, set := range []string{"ddos_off_v4", "ddos_off_v6"} {
+		out, err := s.bl.Nft(nil, "-j", "list", "set", "inet", "fwos", set)
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Nftables []struct {
+				Set *struct {
+					Elem []struct {
+						Elem struct {
+							Val     string `json:"val"`
+							Expires int    `json:"expires"`
+							Counter struct {
+								Packets uint64 `json:"packets"`
+								Bytes   uint64 `json:"bytes"`
+							} `json:"counter"`
+						} `json:"elem"`
+					} `json:"elem"`
+				} `json:"set"`
+			} `json:"nftables"`
+		}
+		if json.Unmarshal(out, &doc) != nil {
+			continue
+		}
+		for _, it := range doc.Nftables {
+			if it.Set == nil {
+				continue
+			}
+			for _, e := range it.Set.Elem {
+				if e.Elem.Val != "" {
+					res = append(res, offender{e.Elem.Val, e.Elem.Counter.Packets, e.Elem.Counter.Bytes, e.Elem.Expires})
+				}
+			}
+		}
+	}
+	sort.SliceStable(res, func(i, j int) bool { return res[i].Packets > res[j].Packets })
+	return res
+}
+
+// conntrackUsage reads the kernel connection table fill.
+func conntrackUsage() (count, max int) {
+	read := func(name string) int {
+		b, _ := os.ReadFile("/proc/sys/net/netfilter/" + name)
+		n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+		return n
+	}
+	return read("nf_conntrack_count"), read("nf_conntrack_max")
+}
+
+func (s *Server) ddosPage(w http.ResponseWriter, r *http.Request) {
+	run, err := s.running()
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	cand, _ := s.load()
+	if cand == nil {
+		cand = run
+	}
+	cnt := ruleCounters()
+	var kinds []ddosKind
+	var total uint64
+	for _, k := range ddosKinds {
+		kinds = append(kinds, ddosKind{k.ID, k.Label, k.Note, cnt[k.ID]})
+		total += cnt[k.ID].Packets
+	}
+	ctCount, ctMax := conntrackUsage()
+	ctPct := 0
+	if ctMax > 0 {
+		ctPct = min(100, ctCount*100/ctMax)
+	}
+	offenders := s.ddosOffenders()
+	if len(offenders) > 50 {
+		offenders = offenders[:50]
+	}
+	s.render(w, r, "ddos", cand, map[string]any{
+		"Run": run.DDoS, "Kinds": kinds, "Total": total, "Offenders": offenders,
+		"CtCount": ctCount, "CtMax": ctMax, "CtPct": ctPct, "Bans": len(s.bl.AutoBans()),
+		"BanMinutes": run.Blocklist.Auto.BanMinutes,
+	})
+}
+
+func (s *Server) ddosSettings(w http.ResponseWriter, r *http.Request) {
+	s.mutate(w, r, "/ddos", func(c *config.Config) error {
+		d := &c.DDoS
+		for _, f := range []struct {
+			name string
+			v    *int
+		}{{"syn_rate", &d.SynRate}, {"conn_limit", &d.ConnLimit}, {"udp_rate", &d.UDPRate},
+			{"icmp_rate", &d.ICMPRate}, {"ban_after", &d.BanAfter}, {"conntrack_max", &d.ConntrackMax}} {
+			n, err := formInt(r, f.name, *f.v)
+			if err != nil {
+				return err
+			}
+			*f.v = n
+		}
+		d.Zones = formZones(r, "zones")
+		d.BadTCP, d.Bogons, d.AntiSpoof, d.Ban = checked(r, "bad_tcp"), checked(r, "bogons"), checked(r, "anti_spoof"), checked(r, "ban")
+		d.Allow = fields(r.PostFormValue("allow"))
+		return nil
+	})
+}
+
+func (s *Server) ddosServiceAdd(w http.ResponseWriter, r *http.Request) {
+	s.mutate(w, r, "/ddos", func(c *config.Config) error {
+		rate, err := formInt(r, "rate", 0)
+		if err != nil {
+			return err
+		}
+		total, err := formInt(r, "total", 0)
+		if err != nil {
+			return err
+		}
+		svc := config.DDoSService{Proto: r.PostFormValue("proto"), Port: strings.TrimSpace(r.PostFormValue("port")),
+			Rate: rate, Total: total, Comment: strings.TrimSpace(r.PostFormValue("comment"))}
+		if svc.Port == "" || svc.Rate == 0 {
+			return fmt.Errorf("port dan batas per IP wajib diisi")
+		}
+		c.DDoS.Services = append(c.DDoS.Services, svc)
+		return nil
+	})
+}
+
+func (s *Server) ddosServiceDelete(w http.ResponseWriter, r *http.Request) {
+	s.mutate(w, r, "/ddos", func(c *config.Config) error {
+		key := r.PathValue("key") // proto-port
+		i := slices.IndexFunc(c.DDoS.Services, func(v config.DDoSService) bool { return v.Proto+"-"+v.Port == key })
+		if i < 0 {
+			return fmt.Errorf("layanan %s tidak ada", key)
+		}
+		c.DDoS.Services = slices.Delete(c.DDoS.Services, i, i+1)
+		return nil
+	})
+}
+
+// ddosBlock blocks an offender manually from the offender table.
+func (s *Server) ddosBlock(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.addBlock(r); err != nil {
+		redirect(w, r, "/ddos", "err", err.Error())
+		return
+	}
+	redirect(w, r, "/ddos", "msg", "Diblokir: "+r.PostFormValue("addr"))
+}
+
+// serveBlockPage answers the web requests the firewall redirects away from
+// blocked destinations (blocklist.block_page). Only redirected connections
+// reach the port: the input chain accepts it for DNAT'ed traffic alone.
+func (s *Server) serveBlockPage() {
+	srv := &http.Server{
+		Addr:              fmt.Sprintf(":%d", config.BlockPagePort),
+		Handler:           s.BlockPageHandler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	if err := srv.ListenAndServe(); err != nil {
+		fmt.Fprintf(os.Stderr, "block page: %v\n", err)
+	}
+}
+
+// blockPrefix keeps the block page's own assets clear of the blocked
+// site's paths.
+const blockPrefix = "/.bentara-blocked/"
+
+func (s *Server) BlockPageHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET "+blockPrefix, http.StripPrefix(blockPrefix, http.FileServerFS(staticFS())))
+	mux.HandleFunc("/", s.blockedPage)
+	return secureHeaders(mux)
+}
+
+func (s *Server) blockedPage(w http.ResponseWriter, r *http.Request) {
+	host := r.Host
+	if h, _, ok := strings.Cut(host, ":"); ok && !strings.Contains(h, "]") && strings.Count(host, ":") == 1 {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	reason := "Alamat IP situs ini ada di daftar blokir firewall."
+	if blocklist.IsAddr(host) {
+		reason = "Alamat IP ini ada di daftar blokir firewall."
+	}
+	st := s.bl.Status()
+	for _, d := range st.Domains {
+		if d.Name == strings.ToLower(host) || strings.HasSuffix(strings.ToLower(host), "."+d.Name) {
+			reason = "Domain " + d.Name + " diblokir oleh administrator."
+			if d.Comment != "" {
+				reason += " Keterangan: " + d.Comment + "."
+			}
+			break
+		}
+	}
+	hostname := ""
+	if c, err := s.running(); err == nil {
+		hostname = c.System.Hostname
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	if r.Method == http.MethodHead {
+		return
+	}
+	if err := s.blockedTpl.Execute(w, map[string]any{
+		"Host": host, "Path": r.URL.Path, "Reason": reason, "Hostname": hostname,
+		"Time": time.Now().Format("02/01/2006 15:04:05"), "Static": blockPrefix,
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "block page: %v\n", err)
+	}
+}

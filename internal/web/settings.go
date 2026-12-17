@@ -80,6 +80,7 @@ func (s *Server) blocklistSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		b.Zones = formZones(r, "zones")
 		b.Outbound = checked(r, "outbound")
+		b.BlockPage = checked(r, "block_page")
 		b.Auto.Enabled = checked(r, "auto")
 		b.Allow = fields(r.PostFormValue("allow"))
 		return nil

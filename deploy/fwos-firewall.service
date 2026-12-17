@@ -13,6 +13,9 @@ RemainAfterExit=yes
 # Revert an apply that was still unconfirmed when the box rebooted.
 ExecStartPre=/usr/local/bin/fwctl boot-check
 ExecStart=/bin/sh -c 'if [ -f /etc/fwos/nftables.nft ]; then exec /usr/sbin/nft -f /etc/fwos/nftables.nft; fi'
+# The conntrack sysctls (Anti-DDoS) exist only once the ruleset loaded nf_conntrack;
+# systemd-sysctl may have run before that.
+ExecStartPost=-/usr/sbin/sysctl -q -p /etc/sysctl.d/90-fwos.conf
 ExecReload=/usr/sbin/nft -f /etc/fwos/nftables.nft
 
 [Install]
