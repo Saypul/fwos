@@ -76,6 +76,7 @@ func (s *Server) systemPage(w http.ResponseWriter, r *http.Request) {
 		"HasToken": update.LoadToken(s.a.StateDir()) != "", "Repo": s.UpdateRepo,
 	}
 	s.upd.mu.Unlock()
+	data["PkgMissing"], data["PkgInstalled"], data["PkgErr"] = s.packageStatus()
 	s.render(w, r, "system", c, data)
 }
 
@@ -131,4 +132,41 @@ func (s *Server) systemUpdate(w http.ResponseWriter, r *http.Request) {
 			log.Printf("restart after update: %v", err)
 		}
 	}()
+}
+
+// pkgState is the outcome of installing packages newer features need.
+type pkgState struct {
+	mu        sync.Mutex
+	installed []string
+	err       string
+	done      bool
+}
+
+// ensurePackages installs missing Debian packages once at start-up.
+func (s *Server) ensurePackages() {
+	if s.a.Root != "/" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	got, err := update.EnsurePackages(ctx)
+	s.pkgs.mu.Lock()
+	defer s.pkgs.mu.Unlock()
+	s.pkgs.installed, s.pkgs.done = got, true
+	if err != nil {
+		s.pkgs.err = err.Error()
+		log.Printf("packages: %v", err)
+	} else if len(got) > 0 {
+		log.Printf("packages installed: %v", got)
+	}
+}
+
+func (s *Server) packageStatus() (missing []string, installed []string, errText string) {
+	s.pkgs.mu.Lock()
+	installed, errText = s.pkgs.installed, s.pkgs.err
+	s.pkgs.mu.Unlock()
+	if s.a.Root == "/" {
+		missing = update.Missing(update.Packages)
+	}
+	return
 }

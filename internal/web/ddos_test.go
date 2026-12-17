@@ -127,3 +127,11 @@ func TestBlockedPage(t *testing.T) {
 		t.Errorf("block page css: %d", code)
 	}
 }
+
+func newRecorder(h http.Handler, host string) string {
+	req := httptest.NewRequest("GET", "http://"+host+"/", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	b, _ := io.ReadAll(rec.Body)
+	return string(b)
+}

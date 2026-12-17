@@ -1,0 +1,43 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$st := .Data.Status}}
+<div class="page-head">
+  <div>
+    <h1>NTP</h1>
+    <p class="muted">Firewall menyinkronkan jam dengan server NTP internet (chrony) dan bisa menjadi server waktu untuk klien di zona yang dipilih. Jam yang akurat penting agar waktu di log dan alert benar.</p>
+  </div>
+  {{if $st.Synced}}<span class="state ok"><span class="dot"></span>Jam tersinkron</span>{{else if $st.Available}}<span class="state warn"><span class="dot"></span>Belum tersinkron</span>{{end}}
+</div>
+{{with $st.Err}}<p class="flash warn">{{.}}. Paket chrony dipasang otomatis oleh panel bila ada internet, atau jalankan <code>fwctl packages</code>.</p>{{end}}
+
+<section class="panel">
+  <h2 class="panel-title">Status</h2>
+  <div class="kpis">
+    <div class="kpi"><span class="kpi-label">Waktu firewall</span><b class="kpi-value">{{.Data.Now.Format "15:04:05"}}</b><span class="kpi-note">{{.Data.Now.Format "02/01/2006 MST"}}</span></div>
+    <div class="kpi"><span class="kpi-label">Sumber acuan</span><b class="kpi-value">{{or $st.Ref "-"}}</b><span class="kpi-note">stratum {{or $st.Stratum "-"}}</span></div>
+    <div class="kpi"><span class="kpi-label">Selisih</span><b class="kpi-value">{{or $st.Offset "-"}}</b><span class="kpi-note">terhadap sumber acuan</span></div>
+    <div class="kpi"><span class="kpi-label">Melayani klien</span><b class="kpi-value">{{if .Cfg.NTP.Zones}}{{join .Cfg.NTP.Zones ", "}}{{else}}<span class="muted">tidak</span>{{end}}</b><span class="kpi-note">{{with index .Data.Counters "ntp"}}{{.Packets}} permintaan{{else}}UDP 123{{end}}</span></div>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Sumber waktu</h2></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Server</th><th>Status</th><th class="num">Stratum</th><th class="num">Reach</th><th class="num">Selisih</th></tr></thead>
+  <tbody>{{range $st.Sources}}<tr><td><code>{{.Name}}</code></td><td>{{if .Selected}}<span class="pill ok">dipakai</span>{{else}}<span class="tag">{{.State}}</span>{{end}}</td><td class="num">{{.Stratum}}</td><td class="num">{{.Reach}}</td><td class="num">{{.Offset}}</td></tr>
+  {{else}}<tr><td colspan="5" class="muted">Tidak ada data dari chrony.</td></tr>{{end}}</tbody></table></div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Pengaturan</h2></div>
+  <form class="form panel-body" method="post" action="/ntp/settings">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <fieldset class="wide"><legend>Layani waktu untuk zona <small class="muted">klien di zona ini boleh bertanya ke firewall (UDP 123); DHCP ikut mengumumkannya</small></legend>
+        {{$z := .Cfg.NTP.Zones}}{{range .Cfg.Zones}}<label class="check"><input type="checkbox" name="zones" value="{{.}}" {{if has $z .}}checked{{end}}> {{.}}</label>{{end}}
+      </fieldset>
+      <label class="wide">Server NTP tambahan <small class="muted">nama atau IP, pisahkan koma; kosong = pool Debian</small><input name="servers" value="{{join .Cfg.NTP.Servers ", "}}" placeholder="id.pool.ntp.org"></label>
+    </div>
+    <div class="row"><button>Simpan</button></div>
+  </form>
+</section>
+{{end}}

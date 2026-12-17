@@ -234,6 +234,14 @@ func (s *Server) blockedPage(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	if src, ok := s.dnsf.Match(host); ok {
+		reason = "Domain ini diblokir oleh filter DNS"
+		if src == "manual" {
+			reason += " (daftar blokir administrator)."
+		} else {
+			reason += " (daftar " + src + ")."
+		}
+	}
 	hostname := ""
 	if c, err := s.running(); err == nil {
 		hostname = c.System.Hostname

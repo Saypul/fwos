@@ -28,6 +28,10 @@ const (
 	idsEnv       = "etc/fwos/suricata.env"
 	idsDrop      = "etc/fwos/suricata-drop.conf"
 	idsUnit      = "fwos-suricata"
+	dnsConf      = "etc/fwos/dnsmasq.conf"
+	dnsUnit      = "fwos-dns"
+	ntpConf      = "etc/chrony/conf.d/fwos.conf"
+	ntpUnit      = "chrony"
 )
 
 type Applier struct {
@@ -63,7 +67,7 @@ func (a *Applier) pendingPath() string   { return a.p("etc/fwos/rollback/pending
 
 // installed lists the system files fwos owns, relative to Root.
 func (a *Applier) installed() ([]string, error) {
-	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop}
+	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf}
 	nd, err := filepath.Glob(a.p("etc/systemd/network/" + render.NetworkdPrefix + "*"))
 	if err != nil {
 		return nil, err
@@ -89,6 +93,10 @@ func target(name string) string {
 		return idsEnv
 	case name == render.IDSDrop:
 		return idsDrop
+	case name == render.DNSConf:
+		return dnsConf
+	case name == render.NTPConf:
+		return ntpConf
 	case strings.HasPrefix(name, "networkd/"):
 		return "etc/systemd/network/" + strings.TrimPrefix(name, "networkd/")
 	}
@@ -145,6 +153,8 @@ func (a *Applier) Apply(c *config.Config, confirm time.Duration) error {
 
 	prevWG, _ := os.ReadFile(a.p(wgConf))
 	prevIDS := a.idsState()
+	prevDNS, _ := os.ReadFile(a.p(dnsConf))
+	prevNTP, _ := os.ReadFile(a.p(ntpConf))
 	if err := a.install(files); err != nil {
 		a.restoreAndActivate()
 		return fmt.Errorf("install failed, previous state restored: %w", err)
@@ -152,7 +162,7 @@ func (a *Applier) Apply(c *config.Config, confirm time.Duration) error {
 	if err := c.Save(a.RunningPath()); err != nil {
 		return err
 	}
-	if err := a.activate(string(prevWG), prevIDS); err != nil {
+	if err := a.activate(string(prevWG), prevIDS, string(prevDNS), string(prevNTP)); err != nil {
 		a.restoreAndActivate()
 		return fmt.Errorf("activation failed, previous state restored: %w", err)
 	}
@@ -245,7 +255,7 @@ func (a *Applier) removeOwned() error {
 		return err
 	}
 	for _, rel := range files {
-		if strings.HasPrefix(rel, "etc/systemd/network/") || rel == wgConf || strings.HasPrefix(rel, "etc/fwos/suricata") {
+		if strings.HasPrefix(rel, "etc/systemd/network/") || rel == wgConf || strings.HasPrefix(rel, "etc/fwos/suricata") || rel == dnsConf || rel == ntpConf {
 			if err := os.Remove(a.p(rel)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -287,7 +297,7 @@ func (a *Applier) restoreFiles() error {
 // attempting activation even if restoring a file failed.
 func (a *Applier) restoreAndActivate() error {
 	err := a.restoreFiles()
-	if aerr := a.activate("", ""); err == nil {
+	if aerr := a.activate("", "", "", "\x00"); err == nil {
 		err = aerr
 	}
 	return err
@@ -313,7 +323,7 @@ func (a *Applier) WGStore() wireguard.Store { return wireguard.Store{Dir: a.p("e
 
 // activate loads everything that was installed. prevWG / prevIDS describe
 // the state before this change ("" forces a restart).
-func (a *Applier) activate(prevWG, prevIDS string) error {
+func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP string) error {
 	nft := a.p("etc/fwos/nftables.nft")
 	if _, err := os.Stat(nft); err == nil {
 		if err := a.Run("nft", "-f", nft); err != nil {
@@ -335,7 +345,70 @@ func (a *Applier) activate(prevWG, prevIDS string) error {
 	if err := a.activateWG(prevWG); err != nil {
 		return err
 	}
+	if err := a.activateDNS(prevDNS); err != nil {
+		return err
+	}
+	if err := a.activateNTP(prevNTP); err != nil {
+		return err
+	}
 	return a.activateIDS(prevIDS)
+}
+
+// need checks that a program fwos drives is installed. Packages added in
+// later releases may be missing on systems installed before them.
+func (a *Applier) need(bin, pkg string) error {
+	if a.Root != "/" {
+		return nil // tests
+	}
+	if _, err := os.Stat(bin); err != nil {
+		return fmt.Errorf("%s belum terpasang: jalankan 'apt install %s' (atau 'fwctl update', yang memasang paket yang kurang)", filepath.Base(bin), pkg)
+	}
+	return nil
+}
+
+// activateDNS runs dnsmasq (DHCP and DNS) when it has a config. prev ""
+// with a config present (rollback, boot) forces a restart.
+func (a *Applier) activateDNS(prev string) error {
+	cur, err := os.ReadFile(a.p(dnsConf))
+	if errors.Is(err, os.ErrNotExist) {
+		if prev != "" {
+			a.Run("systemctl", "disable", "--now", dnsUnit)
+		}
+		return nil
+	}
+	if err := a.need("/usr/sbin/dnsmasq", "dnsmasq-base"); err != nil {
+		return err
+	}
+	if err := a.Run("systemctl", "enable", dnsUnit); err != nil {
+		return err
+	}
+	if string(cur) != prev {
+		return a.Run("systemctl", "restart", dnsUnit)
+	}
+	return nil
+}
+
+// activateNTP restarts chrony when its fwos drop-in changed (or went).
+func (a *Applier) activateNTP(prev string) error {
+	cur, err := os.ReadFile(a.p(ntpConf))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if string(cur) == prev {
+		return nil
+	}
+	if len(cur) == 0 {
+		// Drop-in removed: chrony goes on as a plain client, if installed.
+		a.Run("systemctl", "try-restart", ntpUnit)
+		return nil
+	}
+	if err := a.need("/usr/sbin/chronyd", "chrony"); err != nil {
+		return err
+	}
+	if err := a.Run("systemctl", "enable", ntpUnit); err != nil {
+		return err
+	}
+	return a.Run("systemctl", "restart", ntpUnit)
 }
 
 // idsState is what decides whether Suricata must restart: its override

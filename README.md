@@ -35,6 +35,9 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **Monitoring** | Dashboard, grafik trafik RX/TX per interface (1 jam / 24 jam), viewer log drop real-time dengan filter dan "teratas". |
 | **NAT** | Port forward (DNAT, TCP/UDP, rentang port, batasi sumber, IPv4 & IPv6) dengan rule forward otomatis; source NAT masquerade atau ke alamat tetap. |
 | **Multi-WAN** | Beberapa koneksi internet dengan pemantauan ping per gateway; **failover** otomatis (hitungan detik) atau **load balancing** berbobot; status, latensi, loss dan riwayat kejadian di panel; `fwctl wan`. |
+| **DHCP** | Server DHCP per interface (rentang, lama sewa, gateway/DNS/domain/NTP untuk klien), reservasi IP per MAC (juga dari daftar klien), DHCP relay; daftar klien aktif. |
+| **DNS & filter** | Resolver cache untuk klien, record lokal, **filter domain** (termasuk subdomain) dari daftar internet (hosts/adblock) dan daftar manual dengan pengecualian; jawaban ke halaman blokir atau NXDOMAIN; **paksa DNS** (query ke DNS lain dibelokkan, DNS-over-TLS ditolak); statistik query. |
+| **NTP** | Sinkronisasi jam (chrony) dengan status di panel; server waktu untuk klien per zona. |
 | **Anti-DDoS** | Batas per IP sumber untuk SYN flood, koneksi bersamaan, UDP dan ICMP flood; batas khusus dan total per port; buang paket TCP tidak valid, bogon dan spoofing; pelanggar berulang otomatis di-ban; daftar penyerang teratas dan pemakaian tabel koneksi di panel. |
 | **Blocklist** | Feed (Spamhaus DROP, FireHOL, dll.) diperbarui otomatis, blokir manual seketika (juga dari halaman Log), **auto-ban scanner** di kernel. Di-drop sebelum conntrack. **Halaman blokir** untuk klien yang membuka situs terblokir. |
 | **VPN** | WireGuard untuk HP/laptop dan site-to-site; tambah peer dari web dengan **QR code**; zona `vpn` sendiri; peer baru tanpa memutus tunnel lain. |
@@ -248,6 +251,16 @@ Menu **Jaringan → Multi-WAN** atau `wan:` di `config.yaml`. Setiap gateway (`i
 
 Monitor berjalan di dalam `fwos-web`. Route cadangan per gateway (metric 100+prioritas) dipasang networkd, jadi bila monitor berhenti internet tetap jalan lewat urutan prioritas. Gateway pertama yang ditambahkan dari panel otomatis mengambil alih route default statis yang ada. Status di panel atau `fwctl wan`. Untuk internet keluar lewat beberapa link biasanya juga perlu source NAT masquerade ke zona link-link itu.
 
+## DHCP, DNS dan NTP
+
+Menu **Layanan**. DHCP dan DNS dijalankan oleh dnsmasq (`fwos-dns.service`), NTP oleh chrony. Paket `dnsmasq-base` dan `chrony` sudah ada di ISO baru; instalasi lama mendapatkannya otomatis saat `fwos-web` versi baru pertama kali berjalan (butuh internet), atau dengan `fwctl packages`. Firewall membuka port 67/53/123 hanya untuk interface/zona yang dilayani.
+
+- **DHCP** (`dhcp.servers`): rentang alamat, lama sewa, gateway dan DNS (default: alamat firewall di interface itu; DNS firewall bila resolver aktif di zona itu), domain lokal, NTP (bila NTP melayani zona itu), reservasi `static` per MAC. Daftar klien aktif di panel dengan tombol *Jadikan reservasi*. `dhcp.relays` meneruskan permintaan ke server DHCP lain.
+- **DNS** (`dns.zones`): resolver cache dengan upstream `dns.upstream` (default `system.dns`), record lokal (`records`), log query opsional (statistik 1 jam terakhir: query, diblokir, domain/klien teratas, query terbaru).
+- **Filter DNS** (`dns.filter`): domain di `block` dan di daftar `lists` (format hosts, daftar polos atau adblock `||domain^`, diperbarui tiap `update_hours`) diblokir **beserta semua subdomain**, kecuali yang ada di `allow`. Dengan `block_page` jawabannya alamat firewall sehingga HTTP menampilkan halaman blokir (dengan nama daftar sebagai alasan) dan HTTPS langsung ditolak; tanpa itu NXDOMAIN. Dibanding blokir domain di Blocklist (berbasis IP), filter DNS tidak ikut memblokir situs lain di CDN yang sama.
+- **Paksa DNS** (`dns.force`): query DNS klien ke server mana pun dibelokkan ke firewall dan DNS-over-TLS (port 853) ditolak. DNS-over-HTTPS di browser tidak bisa dibelokkan; matikan lewat kebijakan browser bila perlu.
+- **NTP** (`ntp.zones`, `ntp.servers`): status sinkronisasi dan sumber waktu di panel.
+
 ## Anti-DDoS
 
 Menu **Firewall → Anti-DDoS** atau bagian `ddos:` di `config.yaml`. Berlaku untuk trafik yang masuk dari `ddos.zones` (sisi internet), per IP sumber:
@@ -417,6 +430,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] DHCP server/relay, DNS resolver dengan filter domain, NTP
 - [x] Anti-DDoS (batas per IP, per layanan, anti-spoofing, ban otomatis)
 - [x] Halaman blokir untuk situs di blocklist
 - [x] ISO installer (Debian 13 netboot + preseed + wizard setup awal)

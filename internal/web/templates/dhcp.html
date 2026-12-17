@@ -1,0 +1,91 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}{{$e := $d.Edit}}
+<div class="page-head">
+  <div>
+    <h1>DHCP</h1>
+    <p class="muted">Bagikan alamat IP ke klien per interface, dengan reservasi per MAC, atau teruskan permintaan ke server DHCP lain (relay). Gateway dan DNS default untuk klien adalah alamat firewall di interface itu.</p>
+  </div>
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Server DHCP</h2></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Interface</th><th>Rentang</th><th>Gateway</th><th>DNS</th><th>Domain</th><th class="num">Sewa</th><th class="num">Reservasi</th><th></th></tr></thead>
+  <tbody>
+  {{range .Cfg.DHCP.Servers}}
+  <tr class="{{if .Disabled}}off{{end}}">
+    <td><b>{{.Interface}}</b></td><td><code>{{.Start}} – {{.End}}</code></td>
+    <td>{{if .Gateway}}<code>{{.Gateway}}</code>{{else}}<span class="muted">firewall</span>{{end}}</td>
+    <td>{{if .DNS}}{{join .DNS ", "}}{{else}}<span class="muted">otomatis</span>{{end}}</td>
+    <td>{{.Domain}}</td><td class="num">{{.LeaseHours}} jam</td><td class="num">{{len .Static}}</td>
+    <td class="ops"><a class="btn ghost" href="/dhcp?edit={{.Interface}}#server-form">Edit</a>
+      <form method="post" action="/dhcp/servers/{{.Interface}}/delete" data-confirm="Hapus server DHCP di {{.Interface}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form></td>
+  </tr>
+  {{else}}<tr><td colspan="8" class="muted">Belum ada server DHCP.</td></tr>{{end}}
+  </tbody></table></div>
+</section>
+
+<form id="server-form" class="card form" method="post" action="/dhcp/servers/save">
+  <h2>{{if $e.Start}}Ubah server DHCP {{$e.Interface}}{{else}}Tambah server DHCP{{end}}</h2>
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <div class="grid">
+    <label>Interface
+      <select name="interface">{{range .Cfg.Interfaces}}<option value="{{.Name}}" {{if eq .Name $e.Interface}}selected{{end}}>{{.Name}} ({{join .Addresses ", "}})</option>{{end}}</select></label>
+    <label>Alamat awal<input name="start" required value="{{$e.Start}}" placeholder="10.10.1.100"></label>
+    <label>Alamat akhir<input name="end" required value="{{$e.End}}" placeholder="10.10.1.200"></label>
+    <label>Lama sewa (jam)<input name="lease_hours" type="number" min="1" max="720" value="{{$e.LeaseHours}}"></label>
+    <label>Gateway <small class="muted">kosong = firewall</small><input name="gateway" value="{{$e.Gateway}}"></label>
+    <label>DNS <small class="muted">kosong = firewall bila DNS aktif di zona ini</small><input name="dns" value="{{join $e.DNS ", "}}"></label>
+    <label>Domain lokal<input name="domain" value="{{$e.Domain}}" placeholder="kantor.lan"></label>
+  </div>
+  <div class="row"><label class="check"><input type="checkbox" name="disabled" {{if $e.Disabled}}checked{{end}}> Nonaktif</label></div>
+  <div class="row"><button>Simpan</button>{{if $e.Start}}<a class="btn ghost" href="/dhcp">Batal</a>{{end}}</div>
+</form>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Klien (sewa aktif)</h2><span class="muted small">{{len $d.Leases}} perangkat</span></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>IP</th><th>MAC</th><th>Nama perangkat</th><th>Berakhir</th><th></th></tr></thead>
+  <tbody>
+  {{range $d.Leases}}
+  <tr><td><code>{{.IP}}</code></td><td><code>{{.MAC}}</code></td><td>{{.Name}}</td><td>{{if .Expires.IsZero}}<span class="tag">tetap</span>{{else}}{{when .Expires}}{{end}}</td>
+    <td class="ops">{{if .Static}}<span class="tag">reservasi</span>{{else}}<form method="post" action="/dhcp/static"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="mac" value="{{.MAC}}"><input type="hidden" name="ip" value="{{.IP}}"><input type="hidden" name="name" value="{{.Name}}"><button class="ghost">Jadikan reservasi</button></form>{{end}}</td></tr>
+  {{else}}<tr><td colspan="5" class="muted">Belum ada klien.</td></tr>{{end}}
+  </tbody></table></div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Reservasi (IP tetap per MAC)</h2></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Interface</th><th>MAC</th><th>IP</th><th>Nama</th><th></th></tr></thead>
+  <tbody>
+  {{range .Cfg.DHCP.Servers}}{{$if := .Interface}}{{range .Static}}
+  <tr><td>{{$if}}</td><td><code>{{.MAC}}</code></td><td><code>{{.IP}}</code></td><td>{{.Name}}</td>
+    <td class="ops"><form method="post" action="/dhcp/static/delete" data-confirm="Hapus reservasi {{.MAC}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="mac" value="{{.MAC}}"><button class="ghost danger">Hapus</button></form></td></tr>
+  {{end}}{{end}}
+  </tbody></table></div>
+  <form class="form inline-form panel-foot" method="post" action="/dhcp/static">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <label>MAC<input name="mac" required placeholder="aa:bb:cc:dd:ee:ff"></label>
+    <label>IP<input name="ip" required placeholder="10.10.1.10"></label>
+    <label class="grow">Nama<input name="name" placeholder="printer"></label>
+    <button>Tambah reservasi</button>
+  </form>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">DHCP relay</h2></div>
+  <p class="panel-note muted">Teruskan permintaan DHCP di interface ini ke server DHCP lain (mis. Windows Server). Interface dengan relay tidak bisa sekaligus punya server DHCP.</p>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Interface</th><th>Server DHCP</th><th></th></tr></thead>
+  <tbody>{{range .Cfg.DHCP.Relays}}<tr><td>{{.Interface}}</td><td><code>{{.Server}}</code></td>
+    <td class="ops"><form method="post" action="/dhcp/relay"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="interface" value="{{.Interface}}"><input type="hidden" name="delete" value="1"><button class="ghost danger">Hapus</button></form></td></tr>
+  {{else}}<tr><td colspan="3" class="muted">Tidak ada relay.</td></tr>{{end}}</tbody></table></div>
+  <form class="form inline-form panel-foot" method="post" action="/dhcp/relay">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <label>Interface<select name="interface">{{range .Cfg.Interfaces}}<option value="{{.Name}}">{{.Name}}</option>{{end}}</select></label>
+    <label>Server DHCP<input name="server" required placeholder="10.20.0.5"></label>
+    <button>Tambah relay</button>
+  </form>
+</section>
+{{end}}

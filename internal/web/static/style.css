@@ -111,13 +111,13 @@ body.app { display: grid; grid-template-columns: 236px minmax(0, 1fr); grid-temp
 
 .side { grid-area: side; position: sticky; top: 56px; height: calc(100vh - 56px); overflow-y: auto; background: var(--surface); border-right: 1px solid var(--line); }
 .side nav { display: flex; flex-direction: column; padding: 8px 0 24px; }
-.side .group { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 18px 20px 6px; }
-.side nav a { position: relative; display: flex; align-items: center; gap: 11px; margin: 1px 10px; padding: 7px 10px; border-radius: 6px; color: var(--text-2); text-decoration: none; }
+.side .group { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 14px 20px 4px; }
+.side nav a { position: relative; display: flex; align-items: center; gap: 11px; margin: 1px 10px; padding: 5px 10px; border-radius: 6px; color: var(--text-2); text-decoration: none; }
 .side nav a .i { color: var(--muted); }
 .side nav a:hover { background: var(--hover); color: var(--text); }
 .side nav a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .side nav a.on .i { color: var(--accent); }
-.side nav a.on::before { content: ""; position: absolute; left: -10px; top: 6px; bottom: 6px; width: 3px; border-radius: 0 2px 2px 0; background: var(--accent); }
+.side nav a.on::before { content: ""; position: absolute; left: -10px; top: 5px; bottom: 5px; width: 3px; border-radius: 0 2px 2px 0; background: var(--accent); }
 .count { margin-left: auto; padding: 0 7px; border-radius: 9px; background: var(--go); color: var(--go-text); font-size: 11px; font-weight: 700; line-height: 18px; }
 .body { grid-area: body; min-width: 0; }
 main { padding: 24px 28px 48px; }

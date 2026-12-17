@@ -42,6 +42,12 @@ func All(c *config.Config, sec *wireguard.Secrets) (Files, error) {
 		return nil, err
 	}
 	files := Files{NftFile: nft, SysctlFile: Sysctl(c)}
+	if d := Dnsmasq(c); d != "" {
+		files[DNSConf] = d
+	}
+	if n := Chrony(c); n != "" {
+		files[NTPConf] = n
+	}
 	nd, err := Networkd(c)
 	if err != nil {
 		return nil, err
@@ -153,6 +159,13 @@ func Nftables(c *config.Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	svcInput, svcForward, svcNat := serviceRules(c)
+	for _, l := range svcInput {
+		w.rule(config.ChainInput, l)
+	}
+	for _, l := range svcForward {
+		w.rule(config.ChainForward, l)
+	}
 
 	for _, r := range c.Rules {
 		if r.Disabled {
@@ -181,6 +194,7 @@ func Nftables(c *config.Config) (string, error) {
 	bpNat, bpFwd := blockPage(c)
 	b.WriteString(bpNat)
 	b.WriteString(natChains)
+	b.WriteString(svcNat)
 
 	b.WriteString(`	chain input {
 		type filter hook input priority filter; policy drop;
@@ -188,7 +202,7 @@ func Nftables(c *config.Config) (string, error) {
 		ct state invalid drop
 		iif "lo" accept
 `)
-	if c.Blocklist.BlockPage {
+	if BlockPageOn(c) {
 		fmt.Fprintf(&b, "\t\ttcp dport %d ct status dnat counter accept comment \"fwos:blockpage\"\n", config.BlockPagePort)
 	}
 	b.WriteString(`		icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } limit rate 50/second accept

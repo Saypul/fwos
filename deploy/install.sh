@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 [ -x bin/fwctl ] || { echo "bin/fwctl missing - run 'make' first"; exit 1; }
 
 apt-get update
-apt-get install -y --no-install-recommends nftables iproute2 systemd-resolved wireguard-tools suricata suricata-update
+apt-get install -y --no-install-recommends nftables iproute2 systemd-resolved wireguard-tools suricata suricata-update dnsmasq-base chrony
 
 install -m 0755 bin/fwctl /usr/local/bin/fwctl
 install -d -m 0700 /etc/fwos
@@ -17,7 +17,7 @@ if [ ! -f /etc/fwos/config.yaml ]; then
 	echo ">> /etc/fwos/config.yaml created from example - EDIT IT before applying"
 fi
 install -d /usr/share/doc/fwos && install -m 0644 README.md /usr/share/doc/fwos/README.md
-install -m 0644 deploy/fwos-firewall.service deploy/fwos-web.service deploy/fwos-suricata.service deploy/fwos-setup.service /etc/systemd/system/
+install -m 0644 deploy/*.service /etc/systemd/system/
 
 # Debian's own nftables.service flushes the whole ruleset at boot; fwos owns it now.
 systemctl disable --now nftables.service 2>/dev/null || true

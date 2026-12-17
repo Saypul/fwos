@@ -54,6 +54,7 @@ const usage = `fwctl - Bentara OS (fwos) firewall control
   fwctl blocklist unban <ip>      lift an auto-ban
   fwctl wan                       multi-WAN gateway health and the active default route
   fwctl wan-monitor [-c file]     run the gateway monitor in the foreground (fwos-web runs it normally)
+  fwctl packages                  install the Debian packages newer features need (dnsmasq-base, chrony)
   fwctl version                   print the installed version
   fwctl update [-check] [-tag v0.11.0] [-force]
                                   install the latest (or given) GitHub release in place
@@ -144,6 +145,15 @@ func main() {
 		}
 		m := wan.New(func() (*config.Config, error) { return config.Load(path) }, state)
 		m.Loop(context.Background())
+	case "packages":
+		var got []string
+		if got, err = update.EnsurePackages(context.Background()); err == nil {
+			if len(got) == 0 {
+				fmt.Println("all packages present")
+			} else {
+				fmt.Println("installed:", strings.Join(got, " "))
+			}
+		}
 	case "version":
 		fmt.Println(version)
 	case "update":

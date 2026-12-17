@@ -8,6 +8,7 @@
     <dt>Versi terpasang</dt><dd><b>{{.Data.Version}}</b></dd>
     <dt>Versi terbaru</dt><dd>{{if .Data.Latest}}<span class="pill ok">{{.Data.Latest}} tersedia</span>{{else if .Data.CheckErr}}<span class="muted">tidak diketahui</span>{{else if .Data.Checked.IsZero}}<span class="muted">belum dicek</span>{{else}}sudah terbaru{{end}}</dd>
     <dt>Terakhir dicek</dt><dd>{{when .Data.Checked}}{{if .Data.CheckErr}} · <span class="badge-err">{{.Data.CheckErr}}</span>{{end}}</dd>
+    <dt>Paket sistem</dt><dd>{{if .Data.PkgMissing}}<span class="badge-err">belum terpasang: {{join .Data.PkgMissing ", "}}</span>{{with .Data.PkgErr}} · {{.}}{{end}} <small class="muted">butuh internet; atau jalankan <code>fwctl packages</code></small>{{else}}lengkap{{with .Data.PkgInstalled}} <small class="muted">(baru dipasang: {{join . ", "}})</small>{{end}}{{end}}</dd>
     <dt>Token GitHub</dt><dd>{{if .Data.HasToken}}tersimpan{{else}}<span class="muted">belum ada (wajib, repo {{.Data.Repo}} privat)</span>{{end}}</dd>
   </dl>
   <div class="row">

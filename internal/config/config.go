@@ -34,6 +34,119 @@ type Config struct {
 	DDoS       DDoS        `yaml:"ddos,omitempty"`
 	NAT        NAT         `yaml:"nat,omitempty"`
 	WAN        WAN         `yaml:"wan,omitempty"`
+	DHCP       DHCP        `yaml:"dhcp,omitempty"`
+	DNS        DNS         `yaml:"dns,omitempty"`
+	NTP        NTP         `yaml:"ntp,omitempty"`
+}
+
+// DHCP serves addresses on interfaces (Servers) or relays requests to
+// another DHCP server (Relays). Run by dnsmasq (fwos-dns.service).
+type DHCP struct {
+	Servers []DHCPServer `yaml:"servers,omitempty"`
+	Relays  []DHCPRelay  `yaml:"relays,omitempty"`
+}
+
+type DHCPServer struct {
+	Interface  string       `yaml:"interface"` // interface name
+	Start      string       `yaml:"start"`
+	End        string       `yaml:"end"`
+	LeaseHours int          `yaml:"lease_hours,omitempty"`
+	Gateway    string       `yaml:"gateway,omitempty"` // default: the interface address
+	DNS        []string     `yaml:"dns,omitempty"`     // default: the firewall if it serves DNS there, else system.dns
+	Domain     string       `yaml:"domain,omitempty"`
+	Static     []DHCPStatic `yaml:"static,omitempty"`
+	Disabled   bool         `yaml:"disabled,omitempty"`
+}
+
+type DHCPStatic struct {
+	MAC  string `yaml:"mac"`
+	IP   string `yaml:"ip"`
+	Name string `yaml:"name,omitempty"`
+}
+
+type DHCPRelay struct {
+	Interface string `yaml:"interface"`
+	Server    string `yaml:"server"` // DHCP server address
+}
+
+// DNS makes the firewall a caching resolver for the clients in Zones,
+// forwarding to Upstream (default system.dns), with local records and
+// domain filtering. Force redirects every client DNS query to it.
+type DNS struct {
+	Zones     []string    `yaml:"zones,omitempty"` // empty = off
+	Upstream  []string    `yaml:"upstream,omitempty"`
+	CacheSize int         `yaml:"cache_size,omitempty"`
+	Records   []DNSRecord `yaml:"records,omitempty"`
+	Force     bool        `yaml:"force,omitempty"`
+	QueryLog  bool        `yaml:"query_log,omitempty"`
+	Filter    DNSFilter   `yaml:"filter,omitempty"`
+}
+
+type DNSRecord struct {
+	Name string `yaml:"name"`
+	IP   string `yaml:"ip"`
+}
+
+// DNSFilter answers blocked domains (and every subdomain) with the
+// firewall's block page address, or NXDOMAIN with BlockPage off.
+type DNSFilter struct {
+	Enabled     bool      `yaml:"enabled,omitempty"`
+	Lists       []DNSList `yaml:"lists,omitempty"`
+	Block       []string  `yaml:"block,omitempty"`
+	Allow       []string  `yaml:"allow,omitempty"`
+	BlockPage   bool      `yaml:"block_page,omitempty"`
+	UpdateHours int       `yaml:"update_hours,omitempty"`
+}
+
+type DNSList struct {
+	Name     string `yaml:"name"`
+	URL      string `yaml:"url"`
+	Disabled bool   `yaml:"disabled,omitempty"`
+}
+
+// NTP serves time to the clients in Zones (chrony); Servers are extra
+// upstream sources next to Debian's pool.
+type NTP struct {
+	Zones   []string `yaml:"zones,omitempty"`
+	Servers []string `yaml:"servers,omitempty"`
+}
+
+func (d DNS) Active() bool { return len(d.Zones) > 0 }
+func (n NTP) Active() bool { return len(n.Zones) > 0 }
+
+// DHCPActive reports whether dnsmasq has DHCP work to do.
+func (d DHCP) Active() bool {
+	for _, s := range d.Servers {
+		if !s.Disabled {
+			return true
+		}
+	}
+	return len(d.Relays) > 0
+}
+
+// Addr4 returns the first IPv4 address of the interface.
+func (i Interface) Addr4() (netip.Prefix, bool) {
+	for _, a := range i.Addresses {
+		if p, err := netip.ParsePrefix(a); err == nil && p.Addr().Is4() {
+			return p, true
+		}
+	}
+	return netip.Prefix{}, false
+}
+
+// DNSBlockAddr is the address blocked domains resolve to with the block
+// page on: the firewall's address on the first DNS zone.
+func (c *Config) DNSBlockAddr() (netip.Addr, bool) {
+	for _, z := range c.DNS.Zones {
+		for _, i := range c.Interfaces {
+			if i.Zone == z {
+				if p, ok := i.Addr4(); ok {
+					return p.Addr(), true
+				}
+			}
+		}
+	}
+	return netip.Addr{}, false
 }
 
 // NAT translates addresses: Source rules hide internal networks behind the
@@ -348,7 +461,7 @@ func Load(path string) (*Config, error) {
 	if err := yaml.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
-	c.applyDefaults()
+	c.ApplyDefaults()
 	return &c, nil
 }
 
@@ -376,7 +489,9 @@ func (c *Config) Save(path string) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-func (c *Config) applyDefaults() {
+// ApplyDefaults fills unset fields with their defaults; Load does it, and
+// code that builds a Config itself must too.
+func (c *Config) ApplyDefaults() {
 	if c.Blocklist.UpdateHours == 0 {
 		c.Blocklist.UpdateHours = 6
 	}
@@ -394,6 +509,17 @@ func (c *Config) applyDefaults() {
 		if *v.f == 0 {
 			*v.f = v.def
 		}
+	}
+	for i := range c.DHCP.Servers {
+		if c.DHCP.Servers[i].LeaseHours == 0 {
+			c.DHCP.Servers[i].LeaseHours = 12
+		}
+	}
+	if c.DNS.CacheSize == 0 {
+		c.DNS.CacheSize = 10000
+	}
+	if c.DNS.Filter.UpdateHours == 0 {
+		c.DNS.Filter.UpdateHours = 24
 	}
 	if c.WAN.Mode == "" {
 		c.WAN.Mode = "failover"
@@ -728,6 +854,7 @@ func (c *Config) Validate() error {
 	c.validateDDoS(add, zones)
 	c.validateNAT(add, zones, ids)
 	c.validateWAN(add)
+	c.validateServices(add, zones)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
@@ -917,6 +1044,12 @@ func (c *Config) ZoneRefs(zone string) []string {
 	if slices.Contains(c.DDoS.Zones, zone) {
 		refs = append(refs, "ddos.zones")
 	}
+	if slices.Contains(c.DNS.Zones, zone) {
+		refs = append(refs, "dns.zones")
+	}
+	if slices.Contains(c.NTP.Zones, zone) {
+		refs = append(refs, "ntp.zones")
+	}
 	for _, n := range c.NAT.Source {
 		if n.Out == zone {
 			refs = append(refs, "nat source "+n.ID)
@@ -959,6 +1092,13 @@ func (c *Config) RenameZone(old, new string) {
 	for i, z := range c.DDoS.Zones {
 		if z == old {
 			c.DDoS.Zones[i] = new
+		}
+	}
+	for _, list := range [][]string{c.DNS.Zones, c.NTP.Zones} {
+		for i, z := range list {
+			if z == old {
+				list[i] = new
+			}
 		}
 	}
 	for i := range c.NAT.Source {
@@ -1296,6 +1436,165 @@ func (c *Config) validateWAN(add func(string, ...any)) {
 		}
 		if g.Weight < 1 || g.Weight > 100 {
 			add("%s: weight must be 1..100", where)
+		}
+	}
+}
+
+var (
+	macRe    = regexp.MustCompile(`^([0-9a-f]{2}:){5}[0-9a-f]{2}$`)
+	domainRe = regexp.MustCompile(`^([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+)
+
+// ValidDomain reports whether s is a lower-case DNS name.
+func ValidDomain(s string) bool { return len(s) <= 253 && domainRe.MatchString(s) }
+
+func (c *Config) validateServices(add func(string, ...any), zones map[string]bool) {
+	served := map[string]bool{}
+	for _, s := range c.DHCP.Servers {
+		where := "dhcp server " + s.Interface
+		i := c.Iface(s.Interface)
+		if i == nil {
+			add("%s: unknown interface", where)
+			continue
+		}
+		if served[s.Interface] {
+			add("%s: defined twice", where)
+		}
+		served[s.Interface] = true
+		p, ok := i.Addr4()
+		if !ok {
+			add("%s: the interface has no IPv4 address", where)
+			continue
+		}
+		net := p.Masked()
+		start, err1 := netip.ParseAddr(s.Start)
+		end, err2 := netip.ParseAddr(s.End)
+		switch {
+		case err1 != nil || err2 != nil || !start.Is4() || !end.Is4():
+			add("%s: start and end must be IPv4 addresses", where)
+		case !net.Contains(start) || !net.Contains(end):
+			add("%s: range %s-%s is outside %s", where, start, end, net)
+		case end.Less(start):
+			add("%s: end %s is before start %s", where, end, start)
+		case !p.Addr().Less(start) && !end.Less(p.Addr()):
+			add("%s: range %s-%s contains the firewall address %s", where, start, end, p.Addr())
+		}
+		if s.LeaseHours < 1 || s.LeaseHours > 24*30 {
+			add("%s: lease_hours must be 1..720", where)
+		}
+		if s.Gateway != "" {
+			if g, err := netip.ParseAddr(s.Gateway); err != nil || !net.Contains(g) {
+				add("%s: gateway %q must be an address in %s", where, s.Gateway, net)
+			}
+		}
+		for _, d := range s.DNS {
+			if _, err := netip.ParseAddr(d); err != nil {
+				add("%s: dns %q is not an IP address", where, d)
+			}
+		}
+		if s.Domain != "" && !ValidDomain(s.Domain) {
+			add("%s: domain %q is invalid", where, s.Domain)
+		}
+		macs, ips := map[string]bool{}, map[netip.Addr]bool{}
+		for _, h := range s.Static {
+			m := strings.ToLower(h.MAC)
+			ip, err := netip.ParseAddr(h.IP)
+			switch {
+			case !macRe.MatchString(m):
+				add("%s: static %q: MAC must look like aa:bb:cc:dd:ee:ff", where, h.MAC)
+			case macs[m]:
+				add("%s: MAC %s listed twice", where, m)
+			case err != nil || !net.Contains(ip) || ip == p.Addr():
+				add("%s: static %s: %q must be a free address in %s", where, m, h.IP, net)
+			case ips[ip]:
+				add("%s: address %s given to two devices", where, ip)
+			}
+			macs[m], ips[ip] = true, true
+			if h.Name != "" && !nameRe.MatchString(strings.ToLower(h.Name)) {
+				add("%s: static name %q: use letters, digits and - only", where, h.Name)
+			}
+		}
+	}
+	for _, r := range c.DHCP.Relays {
+		where := "dhcp relay " + r.Interface
+		if i := c.Iface(r.Interface); i == nil {
+			add("%s: unknown interface", where)
+		} else if _, ok := i.Addr4(); !ok {
+			add("%s: the interface has no IPv4 address", where)
+		}
+		if served[r.Interface] {
+			add("%s: the interface already has a DHCP server", where)
+		}
+		if a, err := netip.ParseAddr(r.Server); err != nil || !a.Is4() {
+			add("%s: server %q must be an IPv4 address", where, r.Server)
+		}
+	}
+
+	d := c.DNS
+	for _, z := range d.Zones {
+		if !zones[z] {
+			add("dns.zones: unknown zone %q", z)
+		}
+	}
+	for _, u := range d.Upstream {
+		if _, err := netip.ParseAddr(u); err != nil {
+			add("dns.upstream %q is not an IP address", u)
+		}
+	}
+	if d.Active() && len(d.Upstream) == 0 && len(c.System.DNS) == 0 {
+		add("dns: no upstream server (set dns.upstream or system.dns)")
+	}
+	if d.CacheSize < 0 || d.CacheSize > 1000000 {
+		add("dns.cache_size must be 0..1000000")
+	}
+	for _, r := range d.Records {
+		if !ValidDomain(r.Name) {
+			add("dns record %q: invalid name", r.Name)
+		}
+		if _, err := netip.ParseAddr(r.IP); err != nil {
+			add("dns record %s: %q is not an IP address", r.Name, r.IP)
+		}
+	}
+	f := d.Filter
+	lists := map[string]bool{}
+	for _, l := range f.Lists {
+		if !nameRe.MatchString(l.Name) || lists[l.Name] {
+			add("dns filter list name %q invalid or duplicated", l.Name)
+		}
+		lists[l.Name] = true
+		if u, err := url.Parse(l.URL); err != nil || u.Scheme != "https" || u.Host == "" {
+			add("dns filter list %s: url must be https://", l.Name)
+		}
+	}
+	for _, list := range [][]string{f.Block, f.Allow} {
+		for _, n := range list {
+			if !ValidDomain(n) {
+				add("dns filter: %q is not a domain name", n)
+			}
+		}
+	}
+	if f.Enabled && (f.UpdateHours < 1 || f.UpdateHours > 168) {
+		add("dns.filter.update_hours must be 1..168")
+	}
+	if f.Enabled && !d.Active() {
+		add("dns.filter needs the DNS resolver on (dns.zones)")
+	}
+	if f.Enabled && f.BlockPage {
+		if _, ok := c.DNSBlockAddr(); !ok {
+			add("dns.filter.block_page: the first DNS zone has no IPv4 address")
+		}
+	}
+
+	for _, z := range c.NTP.Zones {
+		if !zones[z] {
+			add("ntp.zones: unknown zone %q", z)
+		}
+	}
+	for _, s := range c.NTP.Servers {
+		if !ValidDomain(strings.ToLower(s)) {
+			if _, err := netip.ParseAddr(s); err != nil {
+				add("ntp.servers %q is neither a host name nor an IP address", s)
+			}
 		}
 	}
 }

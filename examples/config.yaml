@@ -121,6 +121,24 @@ nat: {}
 #     - { name: lte,  interface: lte,      via: 192.168.8.1, monitor: 8.8.8.8, priority: 2 }
 wan: {}
 
+# DHCP server per interface (or relay), DNS resolver with domain filter,
+# and NTP for clients. In this topology MikroTik serves the clients, so
+# these stay off. Example for a LAN interface "lan":
+#   dhcp:
+#     servers:
+#       - { interface: lan, start: 10.10.1.100, end: 10.10.1.200, lease_hours: 12, domain: kantor.lan,
+#           static: [{ mac: "aa:bb:cc:dd:ee:01", ip: 10.10.1.10, name: printer }] }
+#   dns:
+#     zones: [lan]
+#     force: true            # redirect every client DNS query to the firewall
+#     filter:
+#       enabled: true
+#       block_page: true
+#       block: [situs-judi.example]
+#       lists: [{ name: iklan, url: "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts" }]
+#   ntp:
+#     zones: [lan]
+
 # Anti-DDoS: per-source limits on traffic arriving from the listed zones.
 # The firewall's own networks, the gateway on those zones, management.allow
 # and ddos.allow are exempt. An empty zones list turns it off.

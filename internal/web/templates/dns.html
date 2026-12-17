@@ -1,0 +1,109 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}{{$f := $d.Filter}}{{$st := $d.Stats}}
+<div class="page-head">
+  <div>
+    <h1>DNS &amp; filter</h1>
+    <p class="muted">Firewall menjadi DNS resolver (cache) untuk klien di zona yang dipilih, dengan record lokal dan <b>filter domain</b>: domain yang diblokir beserta semua subdomainnya dijawab dengan alamat halaman blokir (atau NXDOMAIN). Dengan <i>paksa DNS</i>, klien yang memakai DNS lain tetap dibelokkan ke firewall.</p>
+  </div>
+  {{if $d.RunDNS.Active}}<span class="state ok"><span class="dot"></span>Resolver aktif di {{join $d.RunDNS.Zones ", "}}</span>{{else}}<span class="state warn"><span class="dot"></span>Resolver nonaktif</span>{{end}}
+</div>
+
+<section class="panel">
+  <h2 class="panel-title">Ringkasan</h2>
+  <div class="kpis">
+    <div class="kpi"><span class="kpi-label">Domain difilter</span><b class="kpi-value">{{$f.Total}}</b><span class="kpi-note">{{if $f.Enabled}}mode {{if eq $f.Mode "blockpage"}}halaman blokir{{else}}NXDOMAIN{{end}}{{else}}filter nonaktif{{end}}</span></div>
+    <div class="kpi"><span class="kpi-label">Query (1 jam)</span><b class="kpi-value">{{if $st.Enabled}}{{$st.Queries}}{{else}}-{{end}}</b><span class="kpi-note">{{if $st.Enabled}}dari {{len $st.TopClients}}+ klien{{else}}aktifkan log query{{end}}</span></div>
+    <div class="kpi"><span class="kpi-label">Diblokir (1 jam)</span><b class="kpi-value">{{if $st.Enabled}}{{$st.Blocked}}{{else}}-{{end}}</b><span class="kpi-note">oleh filter</span></div>
+    <div class="kpi"><span class="kpi-label">DNS dibelokkan</span><b class="kpi-value">{{with index $d.Counters "dns-force"}}{{.Packets}}{{else}}-{{end}}</b><span class="kpi-note">{{if .Cfg.DNS.Force}}paksa DNS aktif{{else}}paksa DNS nonaktif{{end}}</span></div>
+  </div>
+</section>
+
+{{if $st.Enabled}}
+<div class="split even">
+  <section class="panel"><div class="panel-head"><h2 class="panel-title">Domain diblokir teratas</h2></div>
+    <div class="table-wrap flush"><table><tbody>{{range $st.TopBl}}<tr><td><code>{{.Key}}</code></td><td class="num">{{.N}}</td></tr>{{else}}<tr><td class="muted">Belum ada.</td></tr>{{end}}</tbody></table></div></section>
+  <section class="panel"><div class="panel-head"><h2 class="panel-title">Klien teratas</h2></div>
+    <div class="table-wrap flush"><table><tbody>{{range $st.TopClients}}<tr><td><code>{{.Key}}</code></td><td class="num">{{.N}}</td></tr>{{else}}<tr><td class="muted">Belum ada.</td></tr>{{end}}</tbody></table></div></section>
+</div>
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Query terbaru</h2></div>
+  <div class="table-wrap flush scroll"><table>
+  <thead><tr><th>Waktu</th><th>Klien</th><th>Domain</th><th>Tipe</th><th>Hasil</th></tr></thead>
+  <tbody>{{range $st.Recent}}<tr><td class="nowrap">{{.Time}}</td><td><code>{{.Client}}</code></td><td>{{.Name}}</td><td>{{.Type}}</td><td>{{if .Blocked}}<span class="pill bad">diblokir</span>{{else}}<span class="muted">diteruskan</span>{{end}}</td></tr>
+  {{else}}<tr><td colspan="5" class="muted">Belum ada query.</td></tr>{{end}}</tbody></table></div>
+</section>
+{{end}}
+
+<div class="split even">
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Blokir domain</h2></div>
+  <p class="panel-note muted">Termasuk semua subdomain: <code>situs.com</code> juga memblokir <code>www.situs.com</code>.</p>
+  <div class="table-wrap flush"><table><tbody>
+  {{range .Cfg.DNS.Filter.Block}}<tr><td><code>{{.}}</code></td><td class="ops"><form method="post" action="/dns/domains/block"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="names" value="{{.}}"><input type="hidden" name="delete" value="1"><button class="ghost danger">Hapus</button></form></td></tr>
+  {{else}}<tr><td class="muted">Belum ada.</td></tr>{{end}}</tbody></table></div>
+  <form class="form inline-form panel-foot" method="post" action="/dns/domains/block"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <label class="grow">Domain <small class="muted">boleh beberapa, pisahkan spasi/koma</small><input name="names" required placeholder="situs-judi.com, tiktok.com"></label><button>Blokir</button></form>
+</section>
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Selalu izinkan</h2></div>
+  <p class="panel-note muted">Pengecualian dari daftar filter, mis. bila sebuah daftar ikut memblokir situs yang dibutuhkan.</p>
+  <div class="table-wrap flush"><table><tbody>
+  {{range .Cfg.DNS.Filter.Allow}}<tr><td><code>{{.}}</code></td><td class="ops"><form method="post" action="/dns/domains/allow"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="names" value="{{.}}"><input type="hidden" name="delete" value="1"><button class="ghost danger">Hapus</button></form></td></tr>
+  {{else}}<tr><td class="muted">Belum ada.</td></tr>{{end}}</tbody></table></div>
+  <form class="form inline-form panel-foot" method="post" action="/dns/domains/allow"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <label class="grow">Domain<input name="names" required></label><button>Izinkan</button></form>
+</section>
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Daftar filter</h2>
+    <form method="post" action="/dns/update"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost" {{if not $f.Enabled}}disabled{{end}}>Perbarui sekarang</button></form></div>
+  <p class="panel-note muted">Daftar domain dari internet (format hosts, daftar polos, atau adblock <code>||domain^</code>), diperbarui tiap {{.Cfg.DNS.Filter.UpdateHours}} jam. Jika unduhan gagal, salinan terakhir tetap dipakai. Contoh: iklan &amp; pelacak <code>https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts</code>, judi/porno: varian <code>…/alternates/gambling-porn/hosts</code>.</p>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Nama</th><th class="col-url">URL</th><th class="num">Domain</th><th>Berhasil terakhir</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+  {{range .Cfg.DNS.Filter.Lists}}{{$ls := index $f.Lists .Name}}
+  <tr class="{{if .Disabled}}off{{end}}"><td><b>{{.Name}}</b></td><td class="url col-url"><code>{{.URL}}</code></td><td class="num">{{$ls.Count}}</td><td>{{when $ls.Updated}}</td>
+    <td>{{if .Disabled}}<span class="tag">nonaktif</span>{{else if $ls.Error}}<span class="pill bad" title="{{$ls.Error}}">gagal</span> <small class="muted">{{$ls.Error}}</small>{{else if $ls.Updated.IsZero}}<span class="tag">belum diunduh</span>{{else}}<span class="pill ok">OK</span>{{end}}</td>
+    <td class="ops">
+      <form method="post" action="/dns/lists"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="toggle"><input type="hidden" name="name" value="{{.Name}}"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
+      <form method="post" action="/dns/lists" data-confirm="Hapus daftar {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="delete"><input type="hidden" name="name" value="{{.Name}}"><button class="ghost danger">Hapus</button></form></td></tr>
+  {{else}}<tr><td colspan="6" class="muted">Belum ada daftar.</td></tr>{{end}}
+  </tbody></table></div>
+  <form class="form inline-form panel-foot" method="post" action="/dns/lists"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="add">
+    <label>Nama<input name="name" required pattern="[a-z][a-z0-9_\-]{0,30}" placeholder="iklan"></label>
+    <label class="grow">URL<input name="url" type="url" required placeholder="https://…/hosts"></label><button>Tambah daftar</button></form>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Record lokal</h2></div>
+  <div class="table-wrap flush"><table><thead><tr><th>Nama</th><th>IP</th><th></th></tr></thead><tbody>
+  {{range .Cfg.DNS.Records}}<tr><td><code>{{.Name}}</code></td><td><code>{{.IP}}</code></td><td class="ops"><form method="post" action="/dns/records"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="ip" value="{{.IP}}"><input type="hidden" name="delete" value="1"><button class="ghost danger">Hapus</button></form></td></tr>
+  {{else}}<tr><td colspan="3" class="muted">Belum ada.</td></tr>{{end}}</tbody></table></div>
+  <form class="form inline-form panel-foot" method="post" action="/dns/records"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <label>Nama<input name="name" required placeholder="nas.kantor.lan"></label><label>IP<input name="ip" required placeholder="10.10.1.20"></label><button>Tambah</button></form>
+</section>
+
+<section class="panel" id="settings">
+  <div class="panel-head"><h2 class="panel-title">Pengaturan</h2></div>
+  {{with .Cfg.DNS}}
+  <form class="form panel-body" method="post" action="/dns/settings">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <fieldset class="wide"><legend>Layani DNS untuk zona <small class="muted">kosong = resolver mati</small></legend>
+        {{$z := .Zones}}{{range $.Cfg.Zones}}<label class="check"><input type="checkbox" name="zones" value="{{.}}" {{if has $z .}}checked{{end}}> {{.}}</label>{{end}}
+      </fieldset>
+      <label class="wide">Server upstream <small class="muted">kosong = DNS sistem ({{join $.Cfg.System.DNS ", "}})</small><input name="upstream" value="{{join .Upstream ", "}}" placeholder="1.1.1.1, 8.8.8.8"></label>
+      <label>Ukuran cache<input name="cache_size" type="number" min="0" value="{{.CacheSize}}"></label>
+      <label>Perbarui daftar tiap (jam)<input name="update_hours" type="number" min="1" max="168" value="{{.Filter.UpdateHours}}"></label>
+      <label class="check"><input type="checkbox" name="filter" {{if .Filter.Enabled}}checked{{end}}> Filter domain aktif</label>
+      <label class="check"><input type="checkbox" name="block_page" {{if .Filter.BlockPage}}checked{{end}}> Tampilkan halaman blokir {{with $d.BlockAddr}}({{.}}){{end}}, bukan NXDOMAIN</label>
+      <label class="check"><input type="checkbox" name="force" {{if .Force}}checked{{end}}> Paksa semua DNS klien lewat firewall (dan tolak DNS-over-TLS)</label>
+      <label class="check"><input type="checkbox" name="query_log" {{if .QueryLog}}checked{{end}}> Log query (untuk statistik di atas)</label>
+    </div>
+    <div class="row"><button>Simpan</button></div>
+  </form>
+  {{end}}
+</section>
+<p class="muted small">DNS-over-HTTPS di browser tidak bisa dibelokkan oleh firewall; matikan di browser/kebijakan perangkat bila perlu.</p>
+{{end}}

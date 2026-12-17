@@ -53,6 +53,7 @@ func Build(a Answers) (*config.Config, error) {
 	if a.Gateway != "" {
 		c.Routes = []config.Route{{To: "0.0.0.0/0", Via: a.Gateway}}
 	}
+	c.ApplyDefaults()
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}

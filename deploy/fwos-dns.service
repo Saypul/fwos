@@ -1,0 +1,18 @@
+[Unit]
+Description=Bentara OS DHCP and DNS (dnsmasq)
+Documentation=file:///usr/share/doc/fwos/README.md
+After=network-online.target fwos-firewall.service
+Wants=network-online.target
+ConditionPathExists=/etc/fwos/dnsmasq.conf
+
+[Service]
+# The DNS filter list is written at run time by fwos-web; start without it.
+ExecStartPre=/bin/mkdir -p /etc/fwos/dns /var/lib/fwos
+ExecStartPre=/bin/sh -c '[ -e /etc/fwos/dns/filter.conf ] || : > /etc/fwos/dns/filter.conf'
+ExecStartPre=/usr/sbin/dnsmasq --test --conf-file=/etc/fwos/dnsmasq.conf
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/fwos/dnsmasq.conf --pid-file=/run/fwos-dns.pid
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,1 +1,1 @@
-nftables iproute2 systemd-resolved wireguard-tools openssh-server qemu-guest-agent ca-certificates curl tcpdump suricata suricata-update
+nftables iproute2 systemd-resolved wireguard-tools openssh-server qemu-guest-agent ca-certificates curl tcpdump suricata suricata-update dnsmasq-base chrony
