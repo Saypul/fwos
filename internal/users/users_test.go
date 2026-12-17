@@ -95,3 +95,35 @@ func TestStore(t *testing.T) {
 		t.Error("admin.pass not kept in step")
 	}
 }
+
+func TestTokens(t *testing.T) {
+	s := New(t.TempDir())
+	secret, err := s.CreateToken("ansible", Operator, []string{"10.0.0.0/8"}, 0)
+	if err != nil || !strings.HasPrefix(secret, TokenPrefix) || len(secret) != 68 {
+		t.Fatalf("%q %v", secret, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(s.Dir, "api-tokens.json")); strings.Contains(string(b), secret) {
+		t.Fatal("token stored in clear")
+	}
+	if tk, err := s.CheckToken(secret, "10.1.2.3"); err != nil || tk.Role != Operator || tk.LastIP != "10.1.2.3" {
+		t.Errorf("valid token: %+v %v", tk, err)
+	}
+	if _, err := s.CheckToken(secret, "192.0.2.1"); err == nil {
+		t.Error("token used from outside its networks")
+	}
+	if _, err := s.CheckToken(secret+"0", "10.1.2.3"); err == nil {
+		t.Error("altered token accepted")
+	}
+	if _, err := s.CreateToken("ansible", Viewer, nil, 0); err == nil {
+		t.Error("duplicate token name")
+	}
+	old, _ := s.CreateToken("lama", Viewer, nil, time.Millisecond)
+	time.Sleep(5 * time.Millisecond)
+	if _, err := s.CheckToken(old, "10.1.2.3"); err == nil || !strings.Contains(err.Error(), "kedaluwarsa") {
+		t.Errorf("expired token: %v", err)
+	}
+	s.DeleteToken("ansible")
+	if _, err := s.CheckToken(secret, "10.1.2.3"); err == nil {
+		t.Error("deleted token still valid")
+	}
+}

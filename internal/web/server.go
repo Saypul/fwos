@@ -193,6 +193,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.loginPost)
 	mux.HandleFunc("POST "+hasync.Path, s.haReceive)
+	mux.Handle("/api/v1/", s.apiHandler())
 	mux.HandleFunc("GET /login/2fa", s.login2FAPage)
 	mux.HandleFunc("POST /login/2fa", s.login2FAPost)
 

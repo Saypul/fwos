@@ -108,15 +108,20 @@ func (s *Server) addBlock(r *http.Request) (string, error) {
 	if !ok {
 		d = 24 * time.Hour
 	}
+	return s.addBlockFor(r.Context(), r.PostFormValue("addr"), r.PostFormValue("comment"), d)
+}
+
+// addBlockFor blocks an IP/CIDR or a domain; for a domain it returns a
+// message naming the addresses blocked.
+func (s *Server) addBlockFor(ctx context.Context, addr, comment string, d time.Duration) (string, error) {
 	c, err := s.running()
 	if err != nil {
 		return "", err
 	}
-	addr := r.PostFormValue("addr")
 	if blocklist.IsAddr(addr) {
-		return "", s.bl.Add(addr, r.PostFormValue("comment"), d, blocklist.Protected(c))
+		return "", s.bl.Add(addr, comment, d, blocklist.Protected(c))
 	}
-	e, err := s.bl.AddDomain(r.Context(), addr, r.PostFormValue("comment"), d, blocklist.Protected(c))
+	e, err := s.bl.AddDomain(ctx, addr, comment, d, blocklist.Protected(c))
 	if err != nil {
 		return "", err
 	}
