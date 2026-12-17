@@ -275,3 +275,43 @@ func TestIDSActivation(t *testing.T) {
 		t.Error("suricata override left behind")
 	}
 }
+
+func TestHistory(t *testing.T) {
+	a := &Applier{Root: t.TempDir(), Self: "fwctl", Run: func(string, ...string) error { return nil }}
+	os.MkdirAll(a.StateDir(), 0o700)
+	c, err := config.Load("../../examples/config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ApplyNote(c, 0, "panel 10.0.0.5"); err != nil {
+		t.Fatal(err)
+	}
+	c.System.Hostname = "fw2"
+	if err := a.ApplyNote(c, time.Minute, "fwctl"); err != nil {
+		t.Fatal(err)
+	}
+	vs := a.Versions()
+	if len(vs) != 2 || vs[0].Status != "pending" || vs[0].Note != "fwctl" || vs[1].Status != "applied" {
+		t.Fatalf("versions %+v", vs)
+	}
+	if err := a.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if vs := a.Versions(); vs[0].Status != "rolled-back" {
+		t.Errorf("after rollback %+v", vs[0])
+	}
+	// Re-applying the same config does not add a version.
+	a.ApplyNote(c, time.Minute, "")
+	a.Confirm()
+	vs = a.Versions()
+	if len(vs) != 2 || vs[0].Status != "confirmed" {
+		t.Errorf("after confirm %+v", vs)
+	}
+	b, err := a.VersionData(vs[0].ID)
+	if err != nil || !strings.Contains(string(b), "fw2") {
+		t.Errorf("version data: %v", err)
+	}
+	if _, err := a.VersionData("../../etc/passwd"); err == nil {
+		t.Error("path traversal accepted")
+	}
+}

@@ -49,6 +49,7 @@
     <span class="group">Sistem</span>
     <a href="/apply"{{if eq .Page "apply"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#changes"/></svg><span>Perubahan</span>{{if .Dirty}}<span class="count">baru</span>{{end}}</a>
     <a href="/config"{{if eq .Page "config"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#config"/></svg><span>config.yaml</span></a>
+    <a href="/backup"{{if eq .Page "backup"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#backup"/></svg><span>Backup &amp; riwayat</span></a>
     <a href="/notify"{{if eq .Page "notify"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#notify"/></svg><span>Notifikasi &amp; log</span></a>
     <a href="/system"{{if eq .Page "system"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#update"/></svg><span>Update</span>{{if .Update}}<span class="count">1</span>{{end}}</a>
   </nav>

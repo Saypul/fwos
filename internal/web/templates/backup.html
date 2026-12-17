@@ -1,0 +1,58 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}
+<div class="page-head">
+  <div>
+    <h1>Backup &amp; riwayat</h1>
+    <p class="muted">Setiap Terapkan menyimpan satu versi konfigurasi (100 terakhir). Backup penuh berisi konfigurasi, kunci WireGuard, sertifikat panel, password, rahasia notifikasi, blokir manual dan riwayat; data yang bisa diunduh ulang (feed, data negara, rule IDS) tidak ikut.</p>
+  </div>
+</div>
+
+<div class="split even">
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Unduh backup</h2></div>
+  <form class="form panel-body" method="post" action="/backup/download">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <label class="wide">Password enkripsi <small class="muted">disarankan: backup berisi kunci dan password; kosong = tidak dienkripsi</small><input name="password" type="password" minlength="8" autocomplete="new-password"></label>
+    </div>
+    <div class="row"><button name="what" value="full">Unduh backup penuh</button><button class="ghost" name="what" value="config">Unduh config.yaml saja</button></div>
+  </form>
+</section>
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Pulihkan</h2></div>
+  <form class="form panel-body" method="post" action="/backup/restore" enctype="multipart/form-data" data-confirm="Pulihkan backup ini? Konfigurasinya menjadi kandidat; kunci dan rahasia langsung diganti.">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <label class="wide">File <small class="muted">backup penuh (.bbk / .tar.gz) atau config.yaml</small><input name="file" type="file" required accept=".bbk,.gz,.tgz,.yaml,.yml"></label>
+      <label class="wide">Password <small class="muted">bila backup terenkripsi</small><input name="password" type="password" autocomplete="off"></label>
+      <label class="check wide"><input type="checkbox" name="with_password"> Pulihkan juga password admin panel dari backup</label>
+    </div>
+    <div class="row"><button>Pulihkan</button></div>
+  </form>
+</section>
+</div>
+
+{{with $d.Diff}}
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Versi {{$d.DiffID}} dibanding konfigurasi berjalan</h2><a href="/backup">Tutup</a></div>
+  <pre class="diff">{{range .}}{{if ne .Op " "}}<span class="{{if eq .Op "+"}}add{{else}}del{{end}}">{{.Op}} {{.Text}}</span>{{else}}  {{.Text}}{{end}}
+{{end}}</pre>
+</section>
+{{end}}
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Riwayat konfigurasi</h2><span class="muted small">{{len $d.Versions}} versi</span></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Waktu</th><th>Status</th><th>Oleh</th><th class="num">Ukuran</th><th></th></tr></thead>
+  <tbody>
+  {{range $d.Versions}}
+  <tr><td class="nowrap">{{.Time.Format "02/01/2006 15:04:05"}}</td>
+    <td>{{if eq .Status "confirmed"}}<span class="pill ok">dikonfirmasi</span>{{else if eq .Status "pending"}}<span class="pill warn">menunggu</span>{{else if eq .Status "rolled-back"}}<span class="pill bad">di-rollback</span>{{else}}<span class="tag">diterapkan</span>{{end}}</td>
+    <td>{{or .Note "-"}}</td><td class="num">{{bytes .Size}}</td>
+    <td class="ops"><a class="btn ghost" href="/backup?diff={{.ID}}">Bandingkan</a>
+      <form method="post" action="/backup/versions/{{.ID}}/download"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">Unduh</button></form>
+      <form method="post" action="/backup/versions/{{.ID}}/restore" data-confirm="Jadikan versi ini konfigurasi kandidat?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">Pulihkan</button></form></td></tr>
+  {{else}}<tr><td colspan="5" class="muted">Belum ada versi: riwayat terisi setelah Terapkan berikutnya.</td></tr>{{end}}
+  </tbody></table></div>
+</section>
+{{end}}

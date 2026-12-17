@@ -46,6 +46,7 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **Instalasi** | ISO online (±70 MB) dan **offline** (±850 MB, tanpa internet, dengan firmware untuk bare metal); installer memilih NIC & disk, menanyakan IP manajemen, akses dan password langkah demi langkah; boot pertama langsung aktif. |
 | **Notifikasi & log** | Kejadian penting (gateway putus/pulih, alert IDS tinggi, serangan DDoS & ban, login gagal/lockout, Terapkan/rollback, update, CPU/memori/disk/conntrack, interface down, feed gagal) dikirim lewat **email, webhook, Telegram** dengan tingkat minimum dan jeda; riwayat kejadian; **syslog remote/SIEM** (UDP/TCP/TLS, RFC 5424/3164, filter). |
 | **Laporan** | Laporan 24 jam / 7 hari / 30 hari: trafik per interface, paket di-drop, Anti-DDoS, blocklist, Geo-IP, alert IDS, sumber & port paling banyak di-drop, DNS, kejadian; cetak/PDF; laporan harian lewat notifikasi. |
+| **Backup & riwayat** | Setiap Terapkan menyimpan versi konfigurasi (100 terakhir, dengan status dan pelaku): bandingkan dengan yang berjalan, unduh, pulihkan. Backup penuh `/etc/fwos` (config, kunci, sertifikat, password, rahasia) dengan enkripsi password (AES-256-GCM); pulihkan dari panel atau `fwctl restore`. |
 | **Update** | `fwctl update`: pasang rilis GitHub terbaru di tempat (checksum diverifikasi), tanpa install ulang dan tanpa menyentuh config. |
 | **Keamanan panel** | HTTPS (sertifikat self-signed otomatis), password PBKDF2, CSRF, lockout login, CSP ketat, secret (kunci WireGuard) di luar `config.yaml`. |
 
@@ -358,6 +359,14 @@ Cara kerja dan pengaman:
 
 Saran: jalankan `mode: ids` beberapa hari, matikan signature yang false positive, baru pindah ke `ips`.
 
+## Backup dan riwayat konfigurasi
+
+Menu **Sistem → Backup & riwayat**.
+
+- **Riwayat**: setiap Terapkan (panel atau `fwctl apply`) menyimpan konfigurasinya di `/etc/fwos/history` dengan status *menunggu*, *dikonfirmasi*, *di-rollback* atau *diterapkan* dan siapa yang menerapkan. Bandingkan versi dengan konfigurasi berjalan, unduh, atau pulihkan sebagai kandidat lalu Terapkan. `fwctl history`, `fwctl history show <id>`, `fwctl history restore <id>`.
+- **Backup penuh**: arsip `/etc/fwos` berisi konfigurasi, kunci WireGuard, sertifikat panel, password admin, rahasia notifikasi, blokir manual, statistik dan riwayat. Data yang bisa diunduh ulang (feed, data negara, daftar DNS, rule IDS) tidak ikut. Dengan password, arsip dienkripsi (PBKDF2-SHA256 + AES-256-GCM, file `.bbk`); tanpa password simpan file dengan hati-hati karena berisi kunci. `fwctl backup [-password] [-o file]`.
+- **Pulihkan**: unggah backup (`.bbk`/`.tar.gz`) atau `config.yaml` di panel, atau `fwctl restore <file> [-with-password]`. Konfigurasi divalidasi dulu; konfigurasi yang berjalan saat backup dibuat menjadi kandidat (Terapkan untuk mengaktifkan), kunci dan rahasia langsung dipulihkan. Password admin hanya diganti bila diminta.
+
 ## Notifikasi, syslog dan laporan
 
 Menu **Sistem → Notifikasi & log** (`notify:` dan `logging:` di `config.yaml`).
@@ -448,6 +457,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] Backup/restore terenkripsi dan riwayat versi konfigurasi
 - [x] Notifikasi (email, webhook, Telegram), syslog remote, laporan
 - [x] Geo-IP blocking (blokir / hanya izinkan per negara)
 - [x] DHCP server/relay, DNS resolver dengan filter domain, NTP

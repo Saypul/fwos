@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"fwos/internal/config"
 	"os"
 	"os/exec"
 )
@@ -13,3 +14,5 @@ func execOutput(name string, args ...string) ([]byte, error) {
 }
 
 func readFile(path string) ([]byte, error) { return os.ReadFile(path) }
+
+func loadConfig(path string) (*config.Config, error) { return config.Load(path) }

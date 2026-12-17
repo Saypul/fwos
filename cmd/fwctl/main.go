@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"fwos/internal/apply"
+	"fwos/internal/backup"
 	"fwos/internal/blocklist"
 	"fwos/internal/brand"
 	"fwos/internal/config"
@@ -54,6 +55,9 @@ const usage = `fwctl - Bentara OS (fwos) firewall control
   fwctl blocklist unban <ip>      lift an auto-ban
   fwctl wan                       multi-WAN gateway health and the active default route
   fwctl wan-monitor [-c file]     run the gateway monitor in the foreground (fwos-web runs it normally)
+  fwctl backup [-o file] [-password]   archive /etc/fwos (config, keys, passwords); asks for an encryption password
+  fwctl restore <file> [-with-password]  restore a backup (its config becomes the candidate) or a config.yaml
+  fwctl history [show|restore <id>]     applied configuration versions
   fwctl packages                  install the Debian packages newer features need (dnsmasq-base, chrony)
   fwctl version                   print the installed version
   fwctl update [-check] [-tag v0.11.0] [-force]
@@ -73,12 +77,14 @@ func main() {
 	cmd, args := os.Args[1], os.Args[2:]
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	cfgPath := fs.String("c", a.CandidatePath(), "config file")
-	outDir := fs.String("o", "", "output directory (render)")
+	outDir := fs.String("o", "", "output directory (render) or file (backup)")
 	confirm := fs.Int("confirm", 120, "seconds before automatic rollback (apply)")
 	check := fs.Bool("check", false, "only show whether an update is available (update)")
 	tag := fs.String("tag", "", "release to install, e.g. v0.11.0 (update; default: latest)")
 	force := fs.Bool("force", false, "reinstall even if the release is not newer (update)")
 	setToken := fs.Bool("set-token", false, "store a GitHub token in /etc/fwos/github-token (update)")
+	encrypt := fs.Bool("password", false, "encrypt the backup with a password (backup)")
+	withPass := fs.Bool("with-password", false, "also restore the panel password (restore)")
 	allow := fs.String("allow", "", "networks allowed to reach SSH and the web UI (init; default: the management subnet)")
 	fs.Parse(args)
 
@@ -97,7 +103,7 @@ func main() {
 	case "apply":
 		var c *config.Config
 		if c, err = config.Load(*cfgPath); err == nil {
-			err = bl.Preserve(func() error { return a.Apply(c, time.Duration(*confirm)*time.Second) })
+			err = bl.Preserve(func() error { return a.ApplyNote(c, time.Duration(*confirm)*time.Second, "fwctl") })
 		}
 		if err == nil && *confirm > 0 {
 			fmt.Printf("applied. Run 'fwctl confirm' within %ds or it will be rolled back.\n", *confirm)
@@ -145,6 +151,12 @@ func main() {
 		}
 		m := wan.New(func() (*config.Config, error) { return config.Load(path) }, state)
 		m.Loop(context.Background())
+	case "backup":
+		err = backupCmd(a, *outDir, *encrypt)
+	case "restore":
+		err = restoreCmd(a, fs.Args(), *withPass)
+	case "history":
+		err = historyCmd(a, fs.Args())
 	case "packages":
 		var got []string
 		if got, err = update.EnsurePackages(context.Background()); err == nil {
@@ -476,4 +488,106 @@ func wanStatus(path string) error {
 		fmt.Printf("%s  %s\n", e.Time.Local().Format("02/01 15:04:05"), e.Text)
 	}
 	return nil
+}
+
+func backupCmd(a *apply.Applier, out string, encrypt bool) error {
+	host := "bentara"
+	if c, err := config.Load(a.RunningPath()); err == nil {
+		host = c.System.Hostname
+	}
+	data, m, err := backup.Create(a.StateDir(), version, host)
+	if err != nil {
+		return err
+	}
+	ext := ".tar.gz"
+	if encrypt {
+		pw, err := readSecret("Backup password (min 8): ")
+		if err != nil {
+			return err
+		}
+		pw2, err := readSecret("Again: ")
+		if err != nil {
+			return err
+		}
+		if pw != pw2 || len(pw) < 8 {
+			return fmt.Errorf("passwords differ or shorter than 8 characters")
+		}
+		if data, err = backup.Encrypt(data, pw); err != nil {
+			return err
+		}
+		ext = ".bbk"
+	}
+	if out == "" {
+		out = fmt.Sprintf("%s-backup-%s%s", host, time.Now().Format("20060102-1504"), ext)
+	}
+	if err := os.WriteFile(out, data, 0o600); err != nil {
+		return err
+	}
+	fmt.Printf("%s: %d files, %d bytes%s\n", out, len(m.Files), len(data), map[bool]string{true: ", encrypted", false: " (NOT encrypted: contains keys and passwords)"}[encrypt])
+	return nil
+}
+
+func restoreCmd(a *apply.Applier, args []string, withPass bool) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: fwctl restore <file>")
+	}
+	data, err := os.ReadFile(args[0])
+	if err != nil {
+		return err
+	}
+	if !backup.Encrypted(data) && !strings.HasPrefix(string(data), "\x1f\x8b") {
+		c, err := config.Load(args[0])
+		if err == nil {
+			err = c.Validate()
+		}
+		if err != nil {
+			return err
+		}
+		if err := c.Save(a.CandidatePath()); err != nil {
+			return err
+		}
+		fmt.Println("config restored as the candidate; review with 'fwctl render' and run 'fwctl apply'")
+		return nil
+	}
+	pw := ""
+	if backup.Encrypted(data) {
+		if pw, err = readSecret("Backup password: "); err != nil {
+			return err
+		}
+	}
+	m, files, err := backup.Restore(a.StateDir(), data, pw, withPass)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("restored %d files from %s (%s, version %s); the configuration is now the candidate: run 'fwctl apply'\n",
+		len(files), m.Host, m.Time.Local().Format("2006-01-02 15:04"), m.Version)
+	return nil
+}
+
+func historyCmd(a *apply.Applier, args []string) error {
+	if len(args) == 2 && (args[0] == "show" || args[0] == "restore") {
+		b, err := a.VersionData(args[1])
+		if err != nil {
+			return err
+		}
+		if args[0] == "show" {
+			os.Stdout.Write(b)
+			return nil
+		}
+		return restoreCmd(a, []string{writeTemp(b)}, false)
+	}
+	for _, v := range a.Versions() {
+		fmt.Printf("%-18s %s  %-11s %s\n", v.ID, v.Time.Local().Format("2006-01-02 15:04"), v.Status, v.Note)
+	}
+	return nil
+}
+
+func writeTemp(b []byte) string {
+	f, err := os.CreateTemp("", "fwos-version-*.yaml")
+	if err != nil {
+		return ""
+	}
+	f.Write(b)
+	f.Close()
+	return f.Name()
 }

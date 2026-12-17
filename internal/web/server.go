@@ -2,6 +2,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
@@ -250,6 +251,10 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /geoip", s.geoPage)
 	authed.HandleFunc("POST /geoip/settings", s.geoSettings)
 	authed.HandleFunc("POST /geoip/update", s.geoUpdate)
+	authed.HandleFunc("GET /backup", s.backupPage)
+	authed.HandleFunc("POST /backup/download", s.backupDownload)
+	authed.HandleFunc("POST /backup/restore", s.backupRestore)
+	authed.HandleFunc("POST /backup/versions/{id}/{op}", s.versionOp)
 	authed.HandleFunc("GET /report", s.reportPage)
 	authed.HandleFunc("GET /notify", s.notifyPage)
 	authed.HandleFunc("POST /notify/settings", s.notifySettings)
@@ -328,9 +333,14 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, c *
 	p.Deadline, p.Pending = s.a.Pending()
 	p.Dirty = s.dirty()
 	p.Back, p.Version, p.Update = r.URL.Path, s.Version, s.latestUpdate()
-	if err := s.pages[name].Execute(w, p); err != nil {
+	// Render to a buffer: a template error must not leave half a page.
+	var buf bytes.Buffer
+	if err := s.pages[name].Execute(&buf, p); err != nil {
 		log.Printf("template %s: %v", name, err)
+		http.Error(w, "template error: "+err.Error(), http.StatusInternalServerError)
+		return
 	}
+	buf.WriteTo(w)
 }
 
 // backTo is the page a form came from (its "back" field) if that is a
@@ -601,7 +611,7 @@ func (s *Server) applyPost(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	c, err := s.load()
 	if err == nil {
-		err = s.bl.Preserve(func() error { return s.a.Apply(c, time.Duration(secs)*time.Second) })
+		err = s.bl.Preserve(func() error { return s.a.ApplyNote(c, time.Duration(secs)*time.Second, "panel "+clientIP(r)) })
 	}
 	s.mu.Unlock()
 	if err != nil {

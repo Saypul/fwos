@@ -117,6 +117,11 @@ func (a *Applier) Pending() (time.Time, bool) {
 // Apply validates, renders and activates the config. With confirm > 0 a
 // rollback is scheduled that Confirm must cancel.
 func (a *Applier) Apply(c *config.Config, confirm time.Duration) error {
+	return a.ApplyNote(c, confirm, "")
+}
+
+// ApplyNote is Apply recording who or what applied it in the history.
+func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -167,6 +172,13 @@ func (a *Applier) Apply(c *config.Config, confirm time.Duration) error {
 		return fmt.Errorf("activation failed, previous state restored: %w", err)
 	}
 
+	status := "pending"
+	if confirm <= 0 {
+		status = "applied"
+	}
+	if err := a.recordVersion(c, note, status); err != nil {
+		return fmt.Errorf("history: %w", err)
+	}
 	if confirm <= 0 {
 		return a.clearPending()
 	}
@@ -189,6 +201,7 @@ func (a *Applier) Confirm() error {
 	if err := a.Run("systemctl", "stop", rollbackUnit+".timer"); err != nil {
 		return err
 	}
+	a.markLatest("confirmed")
 	return a.clearPending()
 }
 
@@ -202,6 +215,7 @@ func (a *Applier) Rollback() error {
 	if err := a.restoreAndActivate(); err != nil {
 		return err
 	}
+	a.markLatest("rolled-back")
 	return a.clearPending()
 }
 
@@ -315,6 +329,7 @@ func (a *Applier) BootCheck() (bool, error) {
 	if err := a.restoreFiles(); err != nil {
 		return true, err
 	}
+	a.markLatest("rolled-back")
 	return true, a.clearPending()
 }
 
@@ -496,4 +511,17 @@ func writeFile(path string, b []byte) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+func yamlOf(c *config.Config) ([]byte, error) {
+	tmp, err := os.CreateTemp("", "fwos-version-*.yaml")
+	if err != nil {
+		return nil, err
+	}
+	tmp.Close()
+	defer os.Remove(tmp.Name())
+	if err := c.Save(tmp.Name()); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(tmp.Name())
 }
