@@ -273,6 +273,8 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("POST /account/2fa/{op}", s.account2FA)
 	authed.HandleFunc("GET /users", s.usersPage)
 	authed.HandleFunc("POST /users/add", s.userAdd)
+	authed.HandleFunc("POST /users/tokens/add", s.tokenAdd)
+	authed.HandleFunc("POST /users/tokens/{name}/delete", s.tokenDelete)
 	authed.HandleFunc("POST /users/{name}/{op}", s.userOp)
 	authed.HandleFunc("GET /ha", s.haPage)
 	authed.HandleFunc("POST /ha/settings", s.haSettings)

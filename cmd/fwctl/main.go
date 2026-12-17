@@ -63,6 +63,7 @@ const usage = `fwctl - Bentara OS (fwos) firewall control
   fwctl wan-monitor [-c file]     run the gateway monitor in the foreground (fwos-web runs it normally)
   fwctl ha status|secret|sync      high availability: state, set the shared secret, push the config to the secondary
   fwctl ha-notify <type> <name> <state> [prio]  VRRP transition hook (run by keepalived)
+  fwctl token list|add <name> <role> [allowed-cidr...]|del <name>   API tokens (/api/v1)
   fwctl backup [-o file] [-password]   archive /etc/fwos (config, keys, passwords); asks for an encryption password
   fwctl restore <file> [-with-password]  restore a backup (its config becomes the candidate) or a config.yaml
   fwctl history [show|restore <id>]     applied configuration versions
@@ -164,6 +165,8 @@ func main() {
 		err = haNotify(fs.Args())
 	case "ha":
 		err = haCmd(a, fs.Args())
+	case "token":
+		err = tokenCmd(users.New(a.StateDir()), fs.Args())
 	case "user":
 		err = userCmd(users.New(a.StateDir()), fs.Args())
 	case "backup":
@@ -742,4 +745,33 @@ func haCmd(a *apply.Applier, args []string) error {
 		return nil
 	}
 	return fmt.Errorf("usage: fwctl ha status|secret|sync")
+}
+
+func tokenCmd(st *users.Store, args []string) error {
+	if len(args) == 0 || args[0] == "list" {
+		for _, t := range users.Tokens(st) {
+			exp, last := "never", "never"
+			if !t.Expires.IsZero() {
+				exp = t.Expires.Local().Format("2006-01-02")
+			}
+			if !t.LastUsed.IsZero() {
+				last = t.LastUsed.Local().Format("2006-01-02 15:04") + " " + t.LastIP
+			}
+			fmt.Printf("%-16s %-9s expires %-10s used %s %s\n", t.Name, t.Role, exp, last, strings.Join(t.Allow, ","))
+		}
+		return nil
+	}
+	switch {
+	case args[0] == "add" && len(args) >= 3:
+		secret, err := st.CreateToken(args[1], args[2], args[3:], 0)
+		if err != nil {
+			return err
+		}
+		fmt.Println(secret)
+		fmt.Fprintln(os.Stderr, "keep this token: it is not shown again")
+		return nil
+	case args[0] == "del" && len(args) == 2:
+		return st.DeleteToken(args[1])
+	}
+	return fmt.Errorf("usage: fwctl token list|add <name> <role> [cidr...]|del <name>")
 }

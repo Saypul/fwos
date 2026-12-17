@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
+	"fwos/internal/config"
 	"fwos/internal/users"
 )
 
@@ -129,7 +131,42 @@ func (s *Server) usersPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	s.render(w, r, "users", c, map[string]any{"Users": s.auth.users.List(), "Roles": users.Roles, "Me": sessionOf(r).user})
+	s.renderUsers(w, r, c, "")
+}
+
+func (s *Server) renderUsers(w http.ResponseWriter, r *http.Request, c *config.Config, newToken string) {
+	s.render(w, r, "users", c, map[string]any{"Users": s.auth.users.List(), "Roles": users.Roles, "Me": sessionOf(r).user,
+		"Tokens": users.Tokens(s.auth.users), "NewToken": newToken, "Now": timeNow()})
+}
+
+// tokenAdd creates an API token and shows its secret once, in the
+// response itself (never in a URL).
+func (s *Server) tokenAdd(w http.ResponseWriter, r *http.Request) {
+	f := r.PostFormValue
+	days, err := formInt(r, "days", 0)
+	if err != nil {
+		redirect(w, r, "/users", "err", err.Error())
+		return
+	}
+	name := strings.ToLower(strings.TrimSpace(f("name")))
+	secret, err := s.auth.users.CreateToken(name, f("role"), fields(f("allow")), time.Duration(days)*24*time.Hour)
+	if err != nil {
+		redirect(w, r, "/users", "err", err.Error())
+		return
+	}
+	s.emit("login", "warning", "", "Token API dibuat: "+name+" ("+f("role")+")", "Oleh "+who(r)+".")
+	c, _ := s.load()
+	s.renderUsers(w, r, c, secret)
+}
+
+func (s *Server) tokenDelete(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if err := s.auth.users.DeleteToken(name); err != nil {
+		redirect(w, r, "/users", "err", err.Error())
+		return
+	}
+	s.emit("login", "warning", "", "Token API dicabut: "+name, "Oleh "+who(r)+".")
+	redirect(w, r, "/users", "msg", "Token "+name+" dicabut.")
 }
 
 func (s *Server) userAdd(w http.ResponseWriter, r *http.Request) {

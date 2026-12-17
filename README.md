@@ -49,6 +49,7 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **Notifikasi & log** | Kejadian penting (gateway putus/pulih, alert IDS tinggi, serangan DDoS & ban, login gagal/lockout, Terapkan/rollback, update, CPU/memori/disk/conntrack, interface down, feed gagal) dikirim lewat **email, webhook, Telegram** dengan tingkat minimum dan jeda; riwayat kejadian; **syslog remote/SIEM** (UDP/TCP/TLS, RFC 5424/3164, filter). |
 | **Laporan** | Laporan 24 jam / 7 hari / 30 hari: trafik per interface, paket di-drop, Anti-DDoS, blocklist, Geo-IP, alert IDS, sumber & port paling banyak di-drop, DNS, kejadian; cetak/PDF; laporan harian lewat notifikasi. |
 | **Backup & riwayat** | Setiap Terapkan menyimpan versi konfigurasi (100 terakhir, dengan status dan pelaku): bandingkan dengan yang berjalan, unduh, pulihkan. Backup penuh `/etc/fwos` (config, kunci, sertifikat, password, rahasia) dengan enkripsi password (AES-256-GCM); pulihkan dari panel atau `fwctl restore`. |
+| **API** | REST `/api/v1` (JSON) dengan **token API** per aplikasi (role, batas IP, masa berlaku): status, konfigurasi, diff, apply/confirm/rollback, rules, objek, blocklist, riwayat, kejadian, WAN, HA; spesifikasi OpenAPI di `/api/v1/openapi.json`. |
 | **Update** | `fwctl update`: pasang rilis GitHub terbaru di tempat (checksum diverifikasi), tanpa install ulang dan tanpa menyentuh config. |
 | **Keamanan panel** | HTTPS (sertifikat self-signed otomatis), **beberapa akun dengan role** (admin, operator, viewer), **2FA TOTP** dengan QR dan kode pemulihan (bisa diwajibkan), password PBKDF2, CSRF, lockout login per IP dan per akun, CSP ketat, secret di luar `config.yaml`. |
 
@@ -408,6 +409,35 @@ Menu **Sistem → Pengguna** (admin) dan **Akun saya** (semua akun, lewat nama d
 - Lockout: 5 percobaan gagal per IP atau per akun dalam 5 menit. Login, gagal login, perubahan akun dan 2FA tercatat sebagai kejadian (notifikasi).
 - Console: `fwctl passwd [-u nama]`, `fwctl user list|add <nama> <role>|del <nama>|role <nama> <role>|reset-2fa <nama>`.
 
+## API untuk otomatisasi
+
+Buat token di **Sistem → Pengguna → Token API** (atau `fwctl token add <nama> <role> [cidr…]`). Token hanya ditampilkan sekali; yang disimpan hanya hash-nya. Role `viewer` hanya membaca, `operator`/`admin` boleh mengubah. Token salah dikunci per IP seperti login.
+
+```sh
+T=bnt_...; FW=https://10.255.0.2:8443/api/v1
+curl -sk -H "Authorization: Bearer $T" $FW/status
+curl -sk -H "Authorization: Bearer $T" -X POST $FW/rules \
+     -d '{"chain":"forward","from":"dist","to":"core","proto":"tcp","ports":["443"],"action":"accept","comment":"web"}'
+curl -sk -H "Authorization: Bearer $T" $FW/diff
+curl -sk -H "Authorization: Bearer $T" -X POST $FW/apply -d '{"confirm":120}'
+curl -sk -H "Authorization: Bearer $T" -X POST $FW/confirm
+curl -sk -H "Authorization: Bearer $T" -X POST $FW/blocklist -d '{"addr":"203.0.113.9","duration":"24h"}'
+```
+
+Ansible (modul `uri`):
+
+```yaml
+- uri:
+    url: "https://{{ fw }}:8443/api/v1/objects/kantor"
+    method: PUT
+    headers: { Authorization: "Bearer {{ token }}" }
+    body_format: json
+    body: { addresses: [10.50.0.0/16], comment: cabang }
+    validate_certs: false
+```
+
+Perubahan masuk ke konfigurasi kandidat seperti edit di panel (divalidasi dulu) dan tercatat di riwayat sebagai `api:<token>`. `PUT /config` mengganti seluruh kandidat (YAML atau JSON). Daftar lengkap: `/api/v1/openapi.json` (tanpa token).
+
 ## Backup dan riwayat konfigurasi
 
 Menu **Sistem → Backup & riwayat**.
@@ -506,6 +536,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] REST API dengan token dan spesifikasi OpenAPI
 - [x] High availability: VRRP, sinkronisasi koneksi dan konfigurasi
 - [x] QoS: CAKE shaping, prioritas trafik, batas bandwidth
 - [x] Beberapa akun admin dengan role dan 2FA (TOTP)

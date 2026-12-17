@@ -32,5 +32,23 @@
     <label class="grow">Password awal <small class="muted">minimal 10 karakter</small><input name="password" type="password" required minlength="10" autocomplete="new-password"></label>
     <button>Tambah akun</button></form>
 </section>
+<section class="panel" id="tokens">
+  <div class="panel-head"><h2 class="panel-title">Token API</h2><a href="/api/v1/openapi.json">Spesifikasi OpenAPI</a></div>
+  <p class="panel-note muted">Untuk otomatisasi (Ansible, Terraform, skrip): <code>curl -H "Authorization: Bearer &lt;token&gt;" https://&lt;firewall&gt;:{{.Cfg.Management.WebPort}}/api/v1/status</code>. Perubahan lewat API masuk ke konfigurasi kandidat dan berlaku setelah <code>POST /api/v1/apply</code>; tercatat sebagai <code>api:&lt;nama&gt;</code>.</p>
+  {{with $d.NewToken}}<div class="panel-body"><p class="flash ok"><b>Token baru</b> (salin sekarang, tidak akan ditampilkan lagi):</p><pre class="mono wrap" id="newtoken">{{.}}</pre><button type="button" class="ghost" data-copy="newtoken">Salin</button></div>{{end}}
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Nama</th><th>Role</th><th>Sumber</th><th>Berlaku sampai</th><th>Terakhir dipakai</th><th></th></tr></thead>
+  <tbody>{{range $d.Tokens}}<tr><td><b>{{.Name}}</b></td><td><span class="tag">{{.Role}}</span></td><td>{{if .Allow}}{{join .Allow ", "}}{{else}}<span class="muted">semua</span>{{end}}</td>
+    <td>{{if .Expires.IsZero}}<span class="muted">tanpa batas</span>{{else if .Expires.Before $d.Now}}<span class="pill bad">kedaluwarsa</span>{{else}}{{when .Expires}}{{end}}</td>
+    <td>{{if .LastUsed.IsZero}}<span class="muted">belum</span>{{else}}{{when .LastUsed}} <small class="muted">{{.LastIP}}</small>{{end}}</td>
+    <td class="ops"><form method="post" action="/users/tokens/{{.Name}}/delete" data-confirm="Cabut token {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Cabut</button></form></td></tr>
+  {{else}}<tr><td colspan="6" class="muted">Belum ada token.</td></tr>{{end}}</tbody></table></div>
+  <form class="form inline-form panel-foot" method="post" action="/users/tokens/add"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <label>Nama<input name="name" required pattern="[a-z][a-z0-9._\-]{0,31}" placeholder="ansible"></label>
+    <label>Role<select name="role">{{range $d.Roles}}<option {{if eq . "operator"}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <label class="grow">Hanya dari <small class="muted">IP/CIDR, kosong = semua</small><input name="allow" placeholder="10.0.0.0/24"></label>
+    <label>Berlaku (hari) <small class="muted">0 = tanpa batas</small><input name="days" type="number" min="0" value="365"></label>
+    <button>Buat token</button></form>
+</section>
 <p class="muted small">Mewajibkan 2FA untuk semua akun: <code>management.require_2fa: true</code> (menu Interface &amp; routing → Akses manajemen, atau config.yaml). Akun tanpa 2FA lalu diarahkan ke Akun saya untuk mengaturnya.</p>
 {{end}}

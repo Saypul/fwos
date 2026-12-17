@@ -66,6 +66,9 @@ func apiWho(r *http.Request) string { return "api:" + apiToken(r).Name + "@" + c
 // apiHandler authenticates tokens and enforces their role.
 func (s *Server) apiHandler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/openapi.json", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, staticFS(), "openapi.json")
+	})
 	mux.HandleFunc("GET /api/v1/status", s.apiStatus)
 	mux.HandleFunc("GET /api/v1/config", s.apiConfigGet)
 	mux.HandleFunc("PUT /api/v1/config", s.apiConfigPut)
@@ -91,6 +94,10 @@ func (s *Server) apiHandler() http.Handler {
 	mux.HandleFunc("GET /api/v1/ha", s.apiHA)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ip := clientIP(r)
+		if r.URL.Path == "/api/v1/openapi.json" { // public: the description only
+			mux.ServeHTTP(w, r)
+			return
+		}
 		if s.auth.locked(ip) {
 			apiError(w, http.StatusTooManyRequests, errLocked.Error())
 			return

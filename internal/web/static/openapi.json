@@ -1,0 +1,823 @@
+{
+ "openapi": "3.0.3",
+ "info": {
+  "title": "Bentara OS API",
+  "version": "1",
+  "description": "Otomatisasi firewall. Autentikasi: header Authorization: Bearer <token> (buat di Sistem → Pengguna → Token API). Perubahan masuk ke konfigurasi kandidat; aktifkan dengan POST /apply."
+ },
+ "servers": [
+  {
+   "url": "/api/v1"
+  }
+ ],
+ "components": {
+  "securitySchemes": {
+   "token": {
+    "type": "http",
+    "scheme": "bearer"
+   }
+  }
+ },
+ "security": [
+  {
+   "token": []
+  }
+ ],
+ "paths": {
+  "/status": {
+   "get": {
+    "summary": "Status perangkat, interface, apply tertunda",
+    "tags": [
+     "status"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     }
+    }
+   }
+  },
+  "/config": {
+   "get": {
+    "summary": "Konfigurasi (YAML, atau JSON dengan format=json)",
+    "tags": [
+     "config"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     }
+    },
+    "parameters": [
+     {
+      "name": "source",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "candidate",
+        "running"
+       ]
+      },
+      "description": "candidate (default) atau running"
+     },
+     {
+      "name": "format",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "yaml",
+        "json"
+       ]
+      },
+      "description": "yaml (default) atau json"
+     }
+    ]
+   },
+   "put": {
+    "summary": "Ganti konfigurasi kandidat (YAML atau JSON)",
+    "tags": [
+     "config"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     },
+     "403": {
+      "description": "Token viewer hanya boleh membaca"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    }
+   }
+  },
+  "/diff": {
+   "get": {
+    "summary": "Perbedaan kandidat vs berjalan",
+    "tags": [
+     "config"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     }
+    }
+   }
+  },
+  "/apply": {
+   "post": {
+    "summary": "Terapkan kandidat; confirm = detik sebelum rollback otomatis (0 = tanpa)",
+    "tags": [
+     "config"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     },
+     "403": {
+      "description": "Token viewer hanya boleh membaca"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "confirm": {
+          "type": "integer",
+          "default": 120
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/confirm": {
+   "post": {
+    "summary": "Konfirmasi apply yang tertunda",
+    "tags": [
+     "config"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     },
+     "403": {
+      "description": "Token viewer hanya boleh membaca"
+     }
+    }
+   }
+  },
+  "/rollback": {
+   "post": {
+    "summary": "Kembalikan ke konfigurasi terakhir yang dikonfirmasi",
+    "tags": [
+     "config"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     },
+     "403": {
+      "description": "Token viewer hanya boleh membaca"
+     }
+    }
+   }
+  },
+  "/discard": {
+   "post": {
+    "summary": "Buang perubahan kandidat",
+    "tags": [
+     "config"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     },
+     "403": {
+      "description": "Token viewer hanya boleh membaca"
+     }
+    }
+   }
+  },
+  "/rules": {
+   "get": {
+    "summary": "Daftar rule (dengan hits)",
+    "tags": [
+     "rules"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     }
+    }
+   },
+   "post": {
+    "summary": "Tambah rule (position=top untuk di atas)",
+    "tags": [
+     "rules"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     },
+     "403": {
+      "description": "Token viewer hanya boleh membaca"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "chain": {
+          "type": "string",
+          "enum": [
+           "input",
+           "forward"
+          ]
+         },
+         "from": {
+          "type": "string"
+         },
+         "to": {
+          "type": "string"
+         },
+         "src": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "dst": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "proto": {
+          "type": "string",
+          "enum": [
+           "any",
+           "tcp",
+           "udp",
+           "tcp_udp",
+           "icmp"
+          ]
+         },
+         "ports": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "action": {
+          "type": "string",
+          "enum": [
+           "accept",
+           "drop",
+           "reject"
+          ]
+         },
+         "log": {
+          "type": "boolean"
+         },
+         "disabled": {
+          "type": "boolean"
+         },
+         "comment": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "chain",
+         "action"
+        ]
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "position",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "top",
+        "bottom"
+       ]
+      },
+      "description": "top atau bottom"
+     }
+    ]
+   }
+  },
+  "/rules/{id}": {
+   "put": {
+    "summary": "Ganti rule",
+    "tags": [
+     "rules"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     },
+     "403": {
+      "description": "Token viewer hanya boleh membaca"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "chain": {
+          "type": "string",
+          "enum": [
+           "input",
+           "forward"
+          ]
+         },
+         "from": {
+          "type": "string"
+         },
+         "to": {
+          "type": "string"
+         },
+         "src": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "dst": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "proto": {
+          "type": "string",
+          "enum": [
+           "any",
+           "tcp",
+           "udp",
+           "tcp_udp",
+           "icmp"
+          ]
+         },
+         "ports": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "action": {
+          "type": "string",
+          "enum": [
+           "accept",
+           "drop",
+           "reject"
+          ]
+         },
+         "log": {
+          "type": "boolean"
+         },
+         "disabled": {
+          "type": "boolean"
+         },
+         "comment": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "chain",
+         "action"
+        ]
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   },
+   "delete": {
+    "summary": "Hapus rule",
+    "tags": [
+     "rules"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     },
+     "403": {
+      "description": "Token viewer hanya boleh membaca"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/objects": {
+   "get": {
+    "summary": "Daftar objek alamat",
+    "tags": [
+     "objects"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     }
+    }
+   }
+  },
+  "/objects/{name}": {
+   "put": {
+    "summary": "Buat/ganti objek",
+    "tags": [
+     "objects"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     },
+     "403": {
+      "description": "Token viewer hanya boleh membaca"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "addresses": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "comment": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   },
+   "delete": {
+    "summary": "Hapus objek",
+    "tags": [
+     "objects"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     },
+     "403": {
+      "description": "Token viewer hanya boleh membaca"
+     }
+    },
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/blocklist": {
+   "get": {
+    "summary": "Blokir manual, domain, auto-ban, feed",
+    "tags": [
+     "blocklist"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     }
+    }
+   },
+   "post": {
+    "summary": "Blokir IP/CIDR/domain seketika",
+    "tags": [
+     "blocklist"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     },
+     "403": {
+      "description": "Token viewer hanya boleh membaca"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "addr": {
+          "type": "string"
+         },
+         "duration": {
+          "type": "string",
+          "example": "24h"
+         },
+         "comment": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "addr"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "summary": "Cabut blokir",
+    "tags": [
+     "blocklist"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     },
+     "403": {
+      "description": "Token viewer hanya boleh membaca"
+     }
+    },
+    "parameters": [
+     {
+      "name": "addr",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/versions": {
+   "get": {
+    "summary": "Riwayat versi konfigurasi",
+    "tags": [
+     "history"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     }
+    }
+   }
+  },
+  "/versions/{id}": {
+   "get": {
+    "summary": "Isi satu versi (YAML)",
+    "tags": [
+     "history"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/events": {
+   "get": {
+    "summary": "Riwayat kejadian",
+    "tags": [
+     "events"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     }
+    },
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "jumlah (maks 500)"
+     }
+    ]
+   }
+  },
+  "/wan": {
+   "get": {
+    "summary": "Status gateway multi-WAN",
+    "tags": [
+     "status"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     }
+    }
+   }
+  },
+  "/ha": {
+   "get": {
+    "summary": "Status high availability",
+    "tags": [
+     "status"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "description": "Token tidak valid"
+     },
+     "422": {
+      "description": "Konfigurasi tidak valid"
+     }
+    }
+   }
+  }
+ }
+}
