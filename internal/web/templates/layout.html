@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {{if .CSRF}}<meta name="csrf" content="{{.CSRF}}">{{end}}
-<title>{{if .Hostname}}{{.Hostname}} · {{end}}fwos</title>
+<title>{{if .Hostname}}{{.Hostname}} · {{end}}{{brand}}</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <script src="/static/theme.js"></script>
 <link rel="stylesheet" href="/static/style.css">
@@ -14,7 +14,7 @@
 {{if .CSRF}}
 <header class="topbar">
   <button type="button" class="icon-btn menu-btn" data-menu aria-expanded="false" aria-controls="side" aria-label="Menu"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#menu"/></svg></button>
-  <a class="brand" href="/"><svg class="mark" aria-hidden="true"><use href="/static/icons.svg#mark"/></svg><b>fwos</b></a>
+  <a class="brand" href="/" aria-label="{{brand}}">{{template "wordmark"}}</a>
   {{with .Hostname}}<span class="host"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#server"/></svg>{{.}}</span>{{end}}
   <div class="top-right">
     {{if .Update}}<a class="update-note" href="/system"><span class="dot"></span>Update tersedia: {{.Update}}</a>{{end}}
@@ -70,3 +70,4 @@
 </div>
 </body>
 </html>
+{{define "wordmark"}}<svg class="mark" aria-hidden="true"><use href="/static/icons.svg#mark"/></svg><span class="wordmark"><b>Bentara</b><span class="os">OS</span></span>{{end}}

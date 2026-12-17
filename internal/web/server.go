@@ -33,6 +33,9 @@ import (
 //go:embed templates/*.html static/*
 var assets embed.FS
 
+// Brand is the product name shown in the panel.
+const Brand = "Bentara OS"
+
 type Server struct {
 	a     *apply.Applier
 	auth  *auth
@@ -57,6 +60,7 @@ func New(a *apply.Applier) (*Server, error) {
 	s.bl = blocklist.New(filepath.Join(a.StateDir(), "blocklist"))
 	s.ids = ids.New(a.StateDir())
 	funcs := template.FuncMap{
+		"brand": func() string { return Brand },
 		"bytes": humanBytes,
 		"join":  strings.Join,
 		"inc":   func(i int) int { return i + 1 },

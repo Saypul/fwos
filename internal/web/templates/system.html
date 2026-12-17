@@ -1,6 +1,6 @@
 {{define "content"}}
 {{$csrf := .CSRF}}
-<h1>Update fwos</h1>
+<h1>Update {{brand}}</h1>
 <p class="muted">Pasang versi baru dari GitHub tanpa install ulang. Config, password, VPN dan ruleset yang aktif tidak berubah.</p>
 
 <div class="card">
@@ -12,7 +12,7 @@
   </dl>
   <div class="row">
     {{if .Data.Latest}}
-    <form method="post" action="/system/update" data-confirm="Pasang fwos {{.Data.Latest}}? Panel akan dimulai ulang dan Anda perlu login lagi.">
+    <form method="post" action="/system/update" data-confirm="Pasang {{brand}} {{.Data.Latest}}? Panel akan dimulai ulang dan Anda perlu login lagi.">
       <input type="hidden" name="csrf" value="{{$csrf}}"><button class="go">Pasang {{.Data.Latest}}</button>
     </form>
     {{end}}

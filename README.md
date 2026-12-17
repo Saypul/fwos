@@ -1,6 +1,6 @@
-# fwos
+# Bentara OS (fwos)
 
-**fwos** adalah OS firewall ringan untuk jaringan sendiri: Debian 13 + nftables, dikelola lewat web UI berbahasa Indonesia, CLI `fwctl`, dan satu file konfigurasi `config.yaml`. Seluruh logika ada di satu binary Go statis (±10 MB) tanpa dependensi runtime selain paket Debian standar.
+**Bentara OS** (nama kode `fwos`) adalah OS firewall ringan untuk jaringan sendiri: Debian 13 + nftables, dikelola lewat web UI berbahasa Indonesia, CLI `fwctl`, dan satu file konfigurasi `config.yaml`. Nama brand tampil di panel; nama teknis (`fwctl`, `/etc/fwos`, paket `fwos-*.tar.gz`) tetap `fwos`. Seluruh logika ada di satu binary Go statis (±10 MB) tanpa dependensi runtime selain paket Debian standar.
 
 Dirancang sebagai **firewall routed (tanpa NAT)** di antara VyOS (router core, pemegang IP publik) dan MikroTik (distribusi), berjalan sebagai VM di Proxmox. Pola yang sama berlaku untuk topologi lain: zona dan rule-nya bebas.
 

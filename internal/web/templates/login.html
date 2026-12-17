@@ -1,11 +1,17 @@
 {{define "content"}}
 <div class="login-wrap">
   <section class="login-brand">
-    <div class="brand"><svg class="mark" aria-hidden="true"><use href="/static/icons.svg#mark"/></svg><b>fwos</b></div>
-    <div class="login-pitch">
-      <h1>Panel manajemen firewall</h1>
-      <p>Firewall, VPN WireGuard dan IDS/IPS di atas Debian dan nftables.</p>
+    <div class="login-hero">
+      <svg class="mark" aria-hidden="true"><use href="/static/icons.svg#mark"/></svg>
+      <p class="login-name">Bentara<span class="os">OS</span></p>
+      <p class="login-tag">Next-Generation Firewall</p>
     </div>
+    <ul class="login-caps">
+      <li>Firewall stateful berbasis zona</li>
+      <li>VPN WireGuard</li>
+      <li>IDS / IPS</li>
+      <li>Blocklist IP &amp; domain</li>
+    </ul>
     <dl class="login-facts">
       {{with .Hostname}}<div><dt>Perangkat</dt><dd>{{.}}</dd></div>{{end}}
       {{with .Version}}<div><dt>Versi</dt><dd>{{.}}</dd></div>{{end}}
@@ -14,7 +20,7 @@
   <section class="login-form">
     <button type="button" class="icon-btn theme-corner" data-theme-toggle aria-label="Ganti tema terang/gelap" title="Tema terang/gelap"><svg class="i only-light" aria-hidden="true"><use href="/static/icons.svg#moon"/></svg><svg class="i only-dark" aria-hidden="true"><use href="/static/icons.svg#sun"/></svg></button>
     <form method="post" action="/login">
-      <h2>Masuk</h2>
+      <h1>Masuk ke {{brand}}</h1>
       <p class="muted">Gunakan password admin panel.</p>
       {{if .Err}}<p class="flash err" role="alert">{{.Err}}</p>{{end}}
       {{if .Msg}}<p class="flash ok" role="status">{{.Msg}}</p>{{end}}
@@ -22,6 +28,7 @@
       <button class="btn-block">Masuk</button>
       <p class="muted small">Panel hanya bisa dibuka dari jaringan manajemen yang diizinkan. Lupa password? Jalankan <code>fwctl passwd</code> di console.</p>
     </form>
+    <p class="login-foot">{{brand}}{{with .Version}} {{.}}{{end}}</p>
   </section>
 </div>
 {{end}}

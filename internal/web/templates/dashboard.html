@@ -3,7 +3,7 @@
 <div class="page-head">
   <div>
     <h1>Dashboard</h1>
-    <p class="muted">{{.Hostname}}{{with .Version}} · fwos {{.}}{{end}}</p>
+    <p class="muted">{{.Hostname}}{{with .Version}} · {{brand}} {{.}}{{end}}</p>
   </div>
   {{if .Pending}}<span class="state warn"><span class="dot"></span>Menunggu konfirmasi</span>
   {{else if .Dirty}}<span class="state warn"><span class="dot"></span>Ada perubahan belum diterapkan</span>

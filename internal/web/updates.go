@@ -97,7 +97,7 @@ func (s *Server) systemCheck(w http.ResponseWriter, r *http.Request) {
 	case s.upd.latest != "":
 		redirect(w, r, "/system", "msg", "Versi baru tersedia: "+s.upd.latest)
 	default:
-		redirect(w, r, "/system", "msg", "fwos sudah versi terbaru ("+s.Version+").")
+		redirect(w, r, "/system", "msg", Brand+" sudah versi terbaru ("+s.Version+").")
 	}
 }
 
@@ -121,7 +121,7 @@ func (s *Server) systemUpdate(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, "/system", "err", "Update gagal: "+err.Error())
 		return
 	}
-	redirect(w, r, "/system", "msg", fmt.Sprintf("fwos %s terpasang. Panel dimulai ulang dalam beberapa detik; muat ulang halaman lalu login lagi. "+
+	redirect(w, r, "/system", "msg", fmt.Sprintf(Brand+" %s terpasang. Panel dimulai ulang dalam beberapa detik; muat ulang halaman lalu login lagi. "+
 		"Perubahan ruleset versi baru berlaku setelah Terapkan berikutnya.", rel.Version()))
 	// Restart after the redirect has been sent; --no-block queues the job
 	// in systemd so it survives this process being stopped.
