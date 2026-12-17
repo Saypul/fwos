@@ -159,6 +159,10 @@ func Nftables(c *config.Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	geoChain, geoForward := geoip(c, w)
+	for _, l := range geoForward {
+		w.rule(config.ChainForward, l)
+	}
 	svcInput, svcForward, svcNat := serviceRules(c)
 	for _, l := range svcInput {
 		w.rule(config.ChainInput, l)
@@ -195,6 +199,7 @@ func Nftables(c *config.Config) (string, error) {
 	b.WriteString(bpNat)
 	b.WriteString(natChains)
 	b.WriteString(svcNat)
+	b.WriteString(geoChain)
 
 	b.WriteString(`	chain input {
 		type filter hook input priority filter; policy drop;

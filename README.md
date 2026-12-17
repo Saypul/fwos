@@ -35,6 +35,7 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **Monitoring** | Dashboard, grafik trafik RX/TX per interface (1 jam / 24 jam), viewer log drop real-time dengan filter dan "teratas". |
 | **NAT** | Port forward (DNAT, TCP/UDP, rentang port, batasi sumber, IPv4 & IPv6) dengan rule forward otomatis; source NAT masquerade atau ke alamat tetap. |
 | **Multi-WAN** | Beberapa koneksi internet dengan pemantauan ping per gateway; **failover** otomatis (hitungan detik) atau **load balancing** berbobot; status, latensi, loss dan riwayat kejadian di panel; `fwctl wan`. |
+| **Geo-IP** | Blokir negara tertentu atau **hanya izinkan** negara tertentu untuk koneksi masuk (opsional juga koneksi keluar); data negara diperbarui otomatis; cek negara sebuah IP; jaringan sendiri dan gateway tidak pernah terblokir. |
 | **DHCP** | Server DHCP per interface (rentang, lama sewa, gateway/DNS/domain/NTP untuk klien), reservasi IP per MAC (juga dari daftar klien), DHCP relay; daftar klien aktif. |
 | **DNS & filter** | Resolver cache untuk klien, record lokal, **filter domain** (termasuk subdomain) dari daftar internet (hosts/adblock) dan daftar manual dengan pengecualian; jawaban ke halaman blokir atau NXDOMAIN; **paksa DNS** (query ke DNS lain dibelokkan, DNS-over-TLS ditolak); statistik query. |
 | **NTP** | Sinkronisasi jam (chrony) dengan status di panel; server waktu untuk klien per zona. |
@@ -251,6 +252,12 @@ Menu **Jaringan → Multi-WAN** atau `wan:` di `config.yaml`. Setiap gateway (`i
 
 Monitor berjalan di dalam `fwos-web`. Route cadangan per gateway (metric 100+prioritas) dipasang networkd, jadi bila monitor berhenti internet tetap jalan lewat urutan prioritas. Gateway pertama yang ditambahkan dari panel otomatis mengambil alih route default statis yang ada. Status di panel atau `fwctl wan`. Untuk internet keluar lewat beberapa link biasanya juga perlu source NAT masquerade ke zona link-link itu.
 
+## Geo-IP
+
+Menu **Firewall → Geo-IP** atau `geoip:` di `config.yaml`: `zones` (sisi internet), `mode` (`block` atau `allow`), `countries` (kode ISO, mis. `CN`, `RU`), `outbound` (mode block: klien juga tidak bisa menghubungi negara itu), `allow` (pengecualian), `update_hours` (default 168). Data rentang IP per negara diunduh dari ipdeny.com (`geoip.source`/`source6` bisa diganti) dan disimpan, jadi unduhan yang gagal memakai salinan terakhir.
+
+Filter berlaku untuk **koneksi baru** setelah conntrack, sehingga balasan untuk koneksi yang dimulai klien LAN tidak terpengaruh, juga di mode `allow`. Jaringan sendiri, route internal, `management.allow` (kecuali `0.0.0.0/0`), gateway di zona itu dan `geoip.allow` tidak pernah diblokir. Pemetaan IP ke negara tidak sempurna (VPN, proxy, CDN). Di mode `allow`, koneksi masuk juga ditolak selama data negara belum terunduh.
+
 ## DHCP, DNS dan NTP
 
 Menu **Layanan**. DHCP dan DNS dijalankan oleh dnsmasq (`fwos-dns.service`), NTP oleh chrony. Paket `dnsmasq-base` dan `chrony` sudah ada di ISO baru; instalasi lama mendapatkannya otomatis saat `fwos-web` versi baru pertama kali berjalan (butuh internet), atau dengan `fwctl packages`. Firewall membuka port 67/53/123 hanya untuk interface/zona yang dilayani.
@@ -430,6 +437,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] Geo-IP blocking (blokir / hanya izinkan per negara)
 - [x] DHCP server/relay, DNS resolver dengan filter domain, NTP
 - [x] Anti-DDoS (batas per IP, per layanan, anti-spoofing, ban otomatis)
 - [x] Halaman blokir untuk situs di blocklist

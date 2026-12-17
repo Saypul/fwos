@@ -139,6 +139,9 @@ wan: {}
 #   ntp:
 #     zones: [lan]
 
+# Geo-IP: filter new connections by country (ipdeny.com data). Example:
+#   geoip: { zones: [core], mode: block, countries: [CN, RU, KP] }
+
 # Anti-DDoS: per-source limits on traffic arriving from the listed zones.
 # The firewall's own networks, the gateway on those zones, management.allow
 # and ddos.allow are exempt. An empty zones list turns it off.

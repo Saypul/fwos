@@ -37,7 +37,28 @@ type Config struct {
 	DHCP       DHCP        `yaml:"dhcp,omitempty"`
 	DNS        DNS         `yaml:"dns,omitempty"`
 	NTP        NTP         `yaml:"ntp,omitempty"`
+	GeoIP      GeoIP       `yaml:"geoip,omitempty"`
 }
+
+// GeoIP filters new connections by country. "block" drops connections
+// from (and with Outbound, to) Countries; "allow" drops new inbound
+// connections from every other country. Only Zones (the internet side)
+// are checked inbound; the firewall's own networks, management.allow,
+// blocklist.allow and Allow are never dropped.
+type GeoIP struct {
+	Zones       []string `yaml:"zones,omitempty"` // empty = off
+	Mode        string   `yaml:"mode,omitempty"`  // block | allow
+	Countries   []string `yaml:"countries,omitempty"`
+	Outbound    bool     `yaml:"outbound,omitempty"`
+	Allow       []string `yaml:"allow,omitempty"`
+	UpdateHours int      `yaml:"update_hours,omitempty"`
+	// Source and Source6 are URL patterns with %s for the lower-case
+	// country code (ipdeny.com aggregated zone files by default).
+	Source  string `yaml:"source,omitempty"`
+	Source6 string `yaml:"source6,omitempty"`
+}
+
+func (g GeoIP) Active() bool { return len(g.Zones) > 0 && len(g.Countries) > 0 }
 
 // DHCP serves addresses on interfaces (Servers) or relays requests to
 // another DHCP server (Relays). Run by dnsmasq (fwos-dns.service).
@@ -521,6 +542,22 @@ func (c *Config) ApplyDefaults() {
 	if c.DNS.Filter.UpdateHours == 0 {
 		c.DNS.Filter.UpdateHours = 24
 	}
+	g := &c.GeoIP
+	if g.Mode == "" {
+		g.Mode = "block"
+	}
+	if g.UpdateHours == 0 {
+		g.UpdateHours = 168
+	}
+	if g.Source == "" {
+		g.Source = "https://www.ipdeny.com/ipblocks/data/aggregated/%s-aggregated.zone"
+	}
+	if g.Source6 == "" {
+		g.Source6 = "https://www.ipdeny.com/ipv6/ipaddresses/aggregated/%s-aggregated.zone"
+	}
+	for i, cc := range g.Countries {
+		g.Countries[i] = strings.ToUpper(strings.TrimSpace(cc))
+	}
 	if c.WAN.Mode == "" {
 		c.WAN.Mode = "failover"
 	}
@@ -855,6 +892,7 @@ func (c *Config) Validate() error {
 	c.validateNAT(add, zones, ids)
 	c.validateWAN(add)
 	c.validateServices(add, zones)
+	c.validateGeoIP(add, zones)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
@@ -1050,6 +1088,9 @@ func (c *Config) ZoneRefs(zone string) []string {
 	if slices.Contains(c.NTP.Zones, zone) {
 		refs = append(refs, "ntp.zones")
 	}
+	if slices.Contains(c.GeoIP.Zones, zone) {
+		refs = append(refs, "geoip.zones")
+	}
 	for _, n := range c.NAT.Source {
 		if n.Out == zone {
 			refs = append(refs, "nat source "+n.ID)
@@ -1094,7 +1135,7 @@ func (c *Config) RenameZone(old, new string) {
 			c.DDoS.Zones[i] = new
 		}
 	}
-	for _, list := range [][]string{c.DNS.Zones, c.NTP.Zones} {
+	for _, list := range [][]string{c.DNS.Zones, c.NTP.Zones, c.GeoIP.Zones} {
 		for i, z := range list {
 			if z == old {
 				list[i] = new
@@ -1253,14 +1294,19 @@ func (c *Config) validateDDoS(add func(string, ...any), zones map[string]bool) {
 	}
 }
 
-// DDoSAllow is what the DDoS limits never apply to: like SafeAddrs, but
-// the subnets of the protected (internet-facing) interfaces only through
-// their gateways, since anything else on such a link, e.g. neighbours on
-// an ISP's shared subnet, is as untrusted as the rest of the internet.
-func (c *Config) DDoSAllow() []netip.Prefix {
+// DDoSAllow is what the DDoS limits never apply to.
+func (c *Config) DDoSAllow() []netip.Prefix { return c.Exempt(c.DDoS.Zones, c.DDoS.Allow) }
+
+// Exempt is what a filter on the internet-facing zones must never drop:
+// like SafeAddrs plus extra, but the subnets of those zones' own
+// interfaces only through their gateways, since anything else on such a
+// link, e.g. neighbours on an ISP's shared subnet, is as untrusted as the
+// rest of the internet. /0 entries (management.allow 0.0.0.0/0) are left
+// out, or they would exempt everyone.
+func (c *Config) Exempt(zones, extra []string) []netip.Prefix {
 	outside := map[netip.Prefix]bool{}
 	for _, i := range c.Interfaces {
-		if !slices.Contains(c.DDoS.Zones, i.Zone) {
+		if !slices.Contains(zones, i.Zone) {
 			continue
 		}
 		for _, a := range i.Addresses {
@@ -1271,13 +1317,19 @@ func (c *Config) DDoSAllow() []netip.Prefix {
 	}
 	var out []netip.Prefix
 	for _, p := range c.SafeAddrs() {
-		// A management.allow of 0.0.0.0/0 must not exempt the whole internet.
 		if !outside[p] && p.Bits() > 0 {
 			out = append(out, p)
 		}
 	}
+	vias := []string{}
 	for _, r := range c.Routes {
-		if via, err := netip.ParseAddr(r.Via); err == nil {
+		vias = append(vias, r.Via)
+	}
+	for _, g := range c.WAN.Gateways {
+		vias = append(vias, g.Via)
+	}
+	for _, v := range vias {
+		if via, err := netip.ParseAddr(v); err == nil {
 			for p := range outside {
 				if p.Contains(via) {
 					out = append(out, netip.PrefixFrom(via, via.BitLen()))
@@ -1285,7 +1337,7 @@ func (c *Config) DDoSAllow() []netip.Prefix {
 			}
 		}
 	}
-	a, _ := c.ResolveAddrs(c.DDoS.Allow)
+	a, _ := c.ResolveAddrs(extra)
 	for _, p := range a {
 		if p.Bits() > 0 {
 			out = append(out, p)
@@ -1595,6 +1647,45 @@ func (c *Config) validateServices(add func(string, ...any), zones map[string]boo
 			if _, err := netip.ParseAddr(s); err != nil {
 				add("ntp.servers %q is neither a host name nor an IP address", s)
 			}
+		}
+	}
+}
+
+func (c *Config) validateGeoIP(add func(string, ...any), zones map[string]bool) {
+	g := c.GeoIP
+	if len(g.Zones) == 0 && len(g.Countries) == 0 {
+		return
+	}
+	for _, z := range g.Zones {
+		if !zones[z] {
+			add("geoip.zones: unknown zone %q", z)
+		}
+	}
+	if g.Mode != "block" && g.Mode != "allow" {
+		add("geoip.mode must be block or allow")
+	}
+	seen := map[string]bool{}
+	for _, cc := range g.Countries {
+		if _, ok := Countries[cc]; !ok {
+			add("geoip.countries: %q is not an ISO 3166 country code", cc)
+		}
+		if seen[cc] {
+			add("geoip.countries: %s listed twice", cc)
+		}
+		seen[cc] = true
+	}
+	if g.Mode == "allow" && g.Outbound {
+		add("geoip.outbound only works in block mode")
+	}
+	if _, err := c.ResolveAddrs(g.Allow); err != nil {
+		add("geoip.allow: %v", err)
+	}
+	if g.UpdateHours < 1 || g.UpdateHours > 24*30 {
+		add("geoip.update_hours must be 1..720")
+	}
+	for _, u := range []string{g.Source, g.Source6} {
+		if pu, err := url.Parse(strings.ReplaceAll(u, "%s", "id")); err != nil || pu.Scheme != "https" || strings.Count(u, "%s") != 1 {
+			add("geoip.source %q must be an https:// URL with one %%s for the country code", u)
 		}
 	}
 }

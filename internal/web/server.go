@@ -28,6 +28,7 @@ import (
 	"fwos/internal/brand"
 	"fwos/internal/config"
 	"fwos/internal/dnsfilter"
+	"fwos/internal/geoip"
 	"fwos/internal/ids"
 	"fwos/internal/render"
 	"fwos/internal/wan"
@@ -47,6 +48,7 @@ type Server struct {
 	wan   *wan.Monitor
 	pkgs  pkgState
 	dnsf  *dnsfilter.Manager
+	geo   *geoip.Manager
 	// unitLog reads a unit's log (journalLines; replaced in tests).
 	unitLog func(unit, since string) []string
 	// blockedTpl is the stand-alone "site blocked" page.
@@ -71,6 +73,7 @@ func New(a *apply.Applier) (*Server, error) {
 	s.ids = ids.New(a.StateDir())
 	s.dnsf = dnsfilter.New(filepath.Join(a.StateDir(), "dns"), func() error { return a.Run("systemctl", "try-restart", "fwos-dns") })
 	s.unitLog = journalLines
+	s.geo = geoip.New(filepath.Join(a.StateDir(), "geoip"), filepath.Join(a.StateDir(), "blocklist"))
 	s.wan = wan.New(func() (*config.Config, error) { return config.Load(a.RunningPath()) }, wan.StatePath)
 	funcs := template.FuncMap{
 		"brand": func() string { return Brand },
@@ -130,6 +133,7 @@ func (s *Server) ListenAndServe() error {
 	go s.wanLoop()
 	go s.ensurePackages()
 	go s.dnsLoop()
+	go s.geoLoop()
 	if s.UpdateRepo != "" {
 		go s.updateLoop()
 	}
@@ -225,6 +229,9 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("POST /dns/update", s.dnsUpdate)
 	authed.HandleFunc("GET /ntp", s.ntpPage)
 	authed.HandleFunc("POST /ntp/settings", s.ntpSettings)
+	authed.HandleFunc("GET /geoip", s.geoPage)
+	authed.HandleFunc("POST /geoip/settings", s.geoSettings)
+	authed.HandleFunc("POST /geoip/update", s.geoUpdate)
 	authed.HandleFunc("GET /ddos", s.ddosPage)
 	authed.HandleFunc("POST /ddos/settings", s.ddosSettings)
 	authed.HandleFunc("POST /ddos/services/add", s.ddosServiceAdd)

@@ -114,3 +114,35 @@ func TestServicesValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestGeoIPRender(t *testing.T) {
+	c := loadExample(t)
+	c.GeoIP = config.GeoIP{Zones: []string{"core"}, Mode: "block", Countries: []string{"CN"}, Outbound: true, Allow: []string{"198.51.100.7"}}
+	c.ApplyDefaults()
+	nft, err := Nftables(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"set geo_v4 {", `iifname { "ens18" } ct state new ip saddr @geo_v4 ip saddr != @geo_allow_v4 counter drop comment "fwos:geoip-in"`,
+		`oifname { "ens18" } ct state new ip6 daddr @geo_v6 ip6 daddr != @geo_allow_v6 counter reject comment "fwos:geoip-out"`,
+	} {
+		if !strings.Contains(nft, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	allow := nft[strings.Index(nft, "set geo_allow_v4"):]
+	allow = allow[:strings.Index(allow, "}")]
+	if !strings.Contains(allow, "198.51.100.7") || !strings.Contains(allow, "10.255.0.1") || strings.Contains(allow, "10.255.0.0/30") {
+		t.Errorf("geo allow set: %s", allow)
+	}
+	c.GeoIP.Mode, c.GeoIP.Outbound = "allow", false
+	nft, _ = Nftables(c)
+	if !strings.Contains(nft, "ip saddr != @geo_v4 ip saddr != @geo_allow_v4 counter drop") || strings.Contains(nft, "geoip-out") {
+		t.Error("allow mode rendered wrong")
+	}
+	c.GeoIP.Zones = nil
+	if nft, _ = Nftables(c); strings.Contains(nft, "chain geoip") || !strings.Contains(nft, "set geo_v4") {
+		t.Error("off: chain must go, sets must stay for the element file")
+	}
+}
