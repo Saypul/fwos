@@ -42,7 +42,17 @@ jobs:
           # The offline ISO's package repo needs Debian 13's apt. The Docker
           # Hub official image via its AWS mirror: Docker Hub itself
           # sometimes rejects GitHub runners.
-          docker run --rm -v "$PWD:/src" -w /src public.ecr.aws/docker/library/debian:trixie image/iso/build-iso.sh "$VERSION" offline
+          # Registries rate-limit CI runners now and then: try several
+          # mirrors of the same official image, a few times.
+          img=""
+          for try in 1 2 3; do
+            for m in public.ecr.aws/docker/library/debian:trixie mirror.gcr.io/library/debian:trixie debian:trixie; do
+              if docker pull -q "$m"; then img="$m"; break 2; fi
+            done
+            sleep 30
+          done
+          [ -n "$img" ] || { echo "could not pull debian:trixie from any mirror"; exit 1; }
+          docker run --rm -v "$PWD:/src" -w /src "$img" image/iso/build-iso.sh "$VERSION" offline
           sudo chown -R "$(id -u):$(id -g)" dist
           sha256sum "fwos-$VERSION.tar.gz" > "fwos-$VERSION.tar.gz.sha256"
       - name: Publish
