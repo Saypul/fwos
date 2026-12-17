@@ -29,6 +29,7 @@ import (
 	"fwos/internal/config"
 	"fwos/internal/ids"
 	"fwos/internal/render"
+	"fwos/internal/wan"
 )
 
 //go:embed templates/*.html static/*
@@ -42,6 +43,7 @@ type Server struct {
 	auth  *auth
 	mu    sync.Mutex // serialises candidate config edits
 	pages map[string]*template.Template
+	wan   *wan.Monitor
 	// blockedTpl is the stand-alone "site blocked" page.
 	blockedTpl *template.Template
 
@@ -62,6 +64,7 @@ func New(a *apply.Applier) (*Server, error) {
 	s.traffic = newSampler(s.activeDevices, filepath.Join(a.StateDir(), "traffic.json"))
 	s.bl = blocklist.New(filepath.Join(a.StateDir(), "blocklist"))
 	s.ids = ids.New(a.StateDir())
+	s.wan = wan.New(func() (*config.Config, error) { return config.Load(a.RunningPath()) }, wan.StatePath)
 	funcs := template.FuncMap{
 		"brand": func() string { return Brand },
 		"bytes": humanBytes,
@@ -76,6 +79,15 @@ func New(a *apply.Applier) (*Server, error) {
 			return t.Local().Format("02/01 15:04")
 		},
 		"secs": func(n int) string { return (time.Duration(n) * time.Second).String() },
+		"ms": func(d time.Duration) string { return fmt.Sprintf("%.1f ms", float64(d.Microseconds())/1000) },
+		"gwState": func(st wan.State, name string) wan.GatewayState {
+			for _, g := range st.Gateways {
+				if g.Name == name {
+					return g
+				}
+			}
+			return wan.GatewayState{}
+		},
 	}
 	names, err := fs.Glob(assets, "templates/*.html")
 	if err != nil {
@@ -108,6 +120,7 @@ func (s *Server) ListenAndServe() error {
 	go s.blocklistLoop()
 	go s.idsLoop()
 	go s.serveBlockPage()
+	go s.wanLoop()
 	if s.UpdateRepo != "" {
 		go s.updateLoop()
 	}
@@ -181,6 +194,14 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /wireguard", s.wireguardPage)
 	authed.HandleFunc("POST /wireguard/peers/add", s.wireguardAdd)
 	authed.HandleFunc("POST /wireguard/peers/{name}/{op}", s.wireguardPeerOp)
+	authed.HandleFunc("GET /nat", s.natPage)
+	authed.HandleFunc("POST /nat/forwards/save", s.natForwardSave)
+	authed.HandleFunc("POST /nat/source/save", s.natSourceSave)
+	authed.HandleFunc("POST /nat/{kind}/{id}/{op}", s.natOp)
+	authed.HandleFunc("GET /wan", s.wanPage)
+	authed.HandleFunc("POST /wan/settings", s.wanSettings)
+	authed.HandleFunc("POST /wan/gateways/save", s.wanGatewaySave)
+	authed.HandleFunc("POST /wan/gateways/{name}/{op}", s.wanGatewayOp)
 	authed.HandleFunc("GET /ddos", s.ddosPage)
 	authed.HandleFunc("POST /ddos/settings", s.ddosSettings)
 	authed.HandleFunc("POST /ddos/services/add", s.ddosServiceAdd)

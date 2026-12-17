@@ -24,6 +24,7 @@ import (
 	"fwos/internal/render"
 	"fwos/internal/setup"
 	"fwos/internal/update"
+	"fwos/internal/wan"
 	"fwos/internal/web"
 )
 
@@ -51,6 +52,8 @@ const usage = `fwctl - Bentara OS (fwos) firewall control
   fwctl blocklist add <ip/cidr|domain> [-for 24h] [-comment text]
   fwctl blocklist del <ip/cidr|domain>   remove a manual block
   fwctl blocklist unban <ip>      lift an auto-ban
+  fwctl wan                       multi-WAN gateway health and the active default route
+  fwctl wan-monitor [-c file]     run the gateway monitor in the foreground (fwos-web runs it normally)
   fwctl version                   print the installed version
   fwctl update [-check] [-tag v0.11.0] [-force]
                                   install the latest (or given) GitHub release in place
@@ -128,6 +131,19 @@ func main() {
 			NICs: netinfo.Physical(), Detected: setup.LoadDetected(filepath.Join(a.StateDir(), "installer-net")), Applier: a})
 	case "init":
 		err = initCmd(a, *allow)
+	case "wan":
+		err = wanStatus(wan.StatePath)
+	case "wan-monitor":
+		path := *cfgPath
+		if path == a.CandidatePath() {
+			path = a.RunningPath()
+		}
+		state := wan.StatePath
+		if v := os.Getenv("FWOS_WAN_STATE"); v != "" {
+			state = v
+		}
+		m := wan.New(func() (*config.Config, error) { return config.Load(path) }, state)
+		m.Loop(context.Background())
 	case "version":
 		fmt.Println(version)
 	case "update":
@@ -419,4 +435,35 @@ func blocklistCmd(a *apply.Applier, bl *blocklist.Manager, args []string) error 
 		return bl.Unban(addr)
 	}
 	return fmt.Errorf("unknown blocklist command %q", args[0])
+}
+
+func wanStatus(path string) error {
+	st, err := wan.LoadState(path)
+	if err != nil {
+		return fmt.Errorf("no monitor state (multi-WAN off, or fwos-web not running): %w", err)
+	}
+	route := st.Route
+	if route == "" {
+		route = "fallback by priority (no healthy gateway or monitor idle)"
+	}
+	fmt.Printf("mode %s, default route: %s (updated %s)\n\n", st.Mode, route, st.Updated.Local().Format("15:04:05"))
+	fmt.Printf("%-12s %-10s %-16s %-16s %-5s %-8s %-6s %s\n", "GATEWAY", "DEV", "VIA", "MONITOR", "UP", "RTT", "LOSS", "ACTIVE")
+	for _, g := range st.Gateways {
+		up := "down"
+		switch {
+		case g.Disabled:
+			up = "off"
+		case g.Up:
+			up = "up"
+		}
+		fmt.Printf("%-12s %-10s %-16s %-16s %-5s %-8s %-6s %v\n", g.Name, g.Dev, g.Via, g.Monitor, up,
+			g.RTT.Round(100*time.Microsecond), fmt.Sprintf("%d%%", g.Loss), g.Active)
+	}
+	for i, e := range st.Events {
+		if i == 10 {
+			break
+		}
+		fmt.Printf("%s  %s\n", e.Time.Local().Format("02/01 15:04:05"), e.Text)
+	}
+	return nil
 }

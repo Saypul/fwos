@@ -68,6 +68,10 @@ net.ipv6.conf.all.accept_redirects = 0
 net.ipv4.conf.all.accept_source_route = 0
 net.ipv4.tcp_syncookies = 1
 `
+	if c.WAN.Active() && c.WAN.Mode == "balance" {
+		// Spread by connection (addresses and ports), not by host pair.
+		s += "net.ipv4.fib_multipath_hash_policy = 1\n"
+	}
 	if !c.DDoS.Active() {
 		return s
 	}
@@ -145,6 +149,10 @@ func Nftables(c *config.Config) (string, error) {
 	pre := blocklist(c, w)
 	ddosJump, ddosChains := ddos(c, w)
 	pre.WriteString(ddosJump)
+	natChains, err := nat(c, w)
+	if err != nil {
+		return "", err
+	}
 
 	for _, r := range c.Rules {
 		if r.Disabled {
@@ -172,6 +180,7 @@ func Nftables(c *config.Config) (string, error) {
 	b.WriteString(ddosChains)
 	bpNat, bpFwd := blockPage(c)
 	b.WriteString(bpNat)
+	b.WriteString(natChains)
 
 	b.WriteString(`	chain input {
 		type filter hook input priority filter; policy drop;
@@ -351,6 +360,26 @@ func Networkd(c *config.Config) (map[string]string, error) {
 			dnsOwner = owner
 		}
 	}
+	// Multi-WAN: a host route pins each gateway's monitor address to it, and
+	// a default route per gateway (by priority) is the fallback when the
+	// monitor in fwos-web is not running; the monitor installs the route
+	// actually used with a lower metric.
+	gwRoutes := map[string]string{}
+	best := 0
+	for _, g := range c.WAN.Gateways {
+		i := c.Iface(g.Interface)
+		if i == nil {
+			continue
+		}
+		dev := i.Device()
+		gwRoutes[dev] += fmt.Sprintf("\n[Route]\nDestination=%s/32\nGateway=%s\n", g.Monitor, g.Via)
+		if !g.Disabled {
+			gwRoutes[dev] += fmt.Sprintf("\n[Route]\nDestination=0.0.0.0/0\nGateway=%s\nMetric=%d\n", g.Via, WANMetricBase+g.Priority)
+			if dnsOwner == "" || g.Priority < best {
+				dnsOwner, best = dev, g.Priority
+			}
+		}
+	}
 	if dnsOwner == "" && len(c.Interfaces) > 0 {
 		dnsOwner = c.Interfaces[0].Device()
 	}
@@ -388,6 +417,7 @@ func Networkd(c *config.Config) (map[string]string, error) {
 		for _, r := range routes[i.Device()] {
 			fmt.Fprintf(&b, "\n[Route]\nDestination=%s\nGateway=%s\n", r.To, r.Via)
 		}
+		b.WriteString(gwRoutes[i.Device()])
 		out[NetworkdPrefix+i.Device()+".network"] = b.String()
 	}
 
@@ -673,4 +703,103 @@ func ddos(c *config.Config, w *nftWriter) (jump, chains string) {
 	fmt.Fprintf(&out, "\tchain ddos_ct {\n\t\ttype filter hook prerouting priority mangle; policy accept;\n\t\tiifname %s jump ddos_track\n\t}\n\n", zs)
 	fmt.Fprintf(&out, "\tchain ddos_drop {\n%s\t}\n\n", drop.String())
 	return fmt.Sprintf("\t\tiifname %s jump ddos_raw\n", zs), out.String()
+}
+
+// WANMetricBase is added to a gateway's priority for its fallback default
+// route; the WAN monitor's own route uses metric WANMetric, below them.
+const (
+	WANMetricBase = 100
+	WANMetric     = 10
+)
+
+// nat declares the NAT chains: port forwards (dstnat) with the forward
+// rules that admit them, and source NAT (srcnat).
+func nat(c *config.Config, w *nftWriter) (string, error) {
+	var in, out strings.Builder
+	line := func(b *strings.Builder, format string, a ...any) { fmt.Fprintf(b, "\t\t"+format+"\n", a...) }
+	srcMatch := func(id string, src []netip.Prefix, v6 bool) string {
+		s4, s6 := split(src)
+		fam, ip, set := "v4", "ip", s4
+		if v6 {
+			fam, ip, set = "v6", "ip6", s6
+		}
+		if len(src) == 0 {
+			return ""
+		}
+		name := "nat_" + id + "_src_" + fam
+		w.set(name, v6, set)
+		return ip + " saddr @" + name + " "
+	}
+	for _, f := range c.NAT.Forwards {
+		if f.Disabled {
+			continue
+		}
+		to, _ := netip.ParseAddr(f.To)
+		v6 := to.Is6()
+		ip, toAddr := "ip", f.To
+		if v6 {
+			ip, toAddr = "ip6", "["+f.To+"]"
+		}
+		src, _ := c.ResolveAddrs(f.Src)
+		zs := "iifname " + devSet(c.ZoneDevices(f.In)) + " "
+		sm := srcMatch(f.ID, src, v6)
+		dst := ""
+		if f.Dst != "" {
+			dst = ip + " daddr " + f.Dst + " "
+		}
+		target, inPort := toAddr, f.Port
+		if f.ToPort != "" {
+			target, inPort = toAddr+":"+f.ToPort, f.ToPort
+		}
+		protos := []string{f.Proto}
+		if f.Proto == "tcp_udp" {
+			protos = []string{"tcp", "udp"}
+		}
+		for _, p := range protos {
+			line(&in, `%s%s%smeta l4proto %s th dport %s counter dnat %s to %s comment "fwos:nat-%s"`, zs, sm, dst, p, f.Port, ip, target, f.ID)
+			w.rule(config.ChainForward, fmt.Sprintf(`%s%s%s daddr %s meta l4proto %s th dport %s ct status dnat counter accept comment "fwos:nat-%s"`,
+				zs, sm, ip, f.To, p, inPort, f.ID))
+		}
+	}
+	for _, n := range c.NAT.Source {
+		if n.Disabled {
+			continue
+		}
+		src, _ := c.ResolveAddrs(n.Src)
+		zs := "oifname " + devSet(c.ZoneDevices(n.Out)) + " "
+		var fams []bool // v6?
+		if n.To != "" {
+			a, _ := netip.ParseAddr(n.To)
+			fams = []bool{a.Is6()}
+		} else if len(src) == 0 {
+			fams = []bool{false} // masquerade IPv4 only; IPv6 is normally routed
+		} else {
+			s4, s6 := split(src)
+			if len(s4) > 0 {
+				fams = append(fams, false)
+			}
+			if len(s6) > 0 {
+				fams = append(fams, true)
+			}
+		}
+		for _, v6 := range fams {
+			fam, ip := "meta nfproto ipv4 ", "ip"
+			if v6 {
+				fam, ip = "meta nfproto ipv6 ", "ip6"
+			}
+			act := "masquerade"
+			if n.To != "" {
+				act = "snat " + ip + " to " + n.To
+			}
+			line(&out, `%s%s%scounter %s comment "fwos:nat-%s"`, zs, fam, srcMatch(n.ID, src, v6), act, n.ID)
+		}
+	}
+	var b strings.Builder
+	if in.Len() > 0 {
+		fmt.Fprintf(&b, "\tchain nat_in {\n\t\ttype nat hook prerouting priority dstnat; policy accept;\n%s\t}\n\n", in.String())
+	}
+	if out.Len() > 0 {
+		fmt.Fprintf(&b, "\tchain nat_out {\n\t\ttype nat hook postrouting priority srcnat; policy accept;\n%s\t}\n\n", out.String())
+	}
+	return b.String(), nil
 }

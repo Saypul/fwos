@@ -107,6 +107,20 @@ blocklist:
     threshold: 20        # blocked new connections per minute before a ban
     ban_minutes: 60
 
+# NAT. This topology routes without NAT (VyOS translates), so nothing is
+# active here. Standing alone at the internet edge you would add e.g.:
+#   source:   [{ id: masq, out: core, src: [10.10.0.0/16, 192.168.0.0/16] }]
+#   forwards: [{ id: web, in: core, proto: tcp, port: "8080", to: 10.10.1.5, to_port: "80" }]
+nat: {}
+
+# Multi-WAN: with gateways listed, the default route follows their health
+# (remove the static 0.0.0.0/0 route above first). Example:
+#   mode: failover        # or balance
+#   gateways:
+#     - { name: isp1, interface: upstream, via: 10.255.0.1, monitor: 1.1.1.1, priority: 1 }
+#     - { name: lte,  interface: lte,      via: 192.168.8.1, monitor: 8.8.8.8, priority: 2 }
+wan: {}
+
 # Anti-DDoS: per-source limits on traffic arriving from the listed zones.
 # The firewall's own networks, the gateway on those zones, management.allow
 # and ddos.allow are exempt. An empty zones list turns it off.

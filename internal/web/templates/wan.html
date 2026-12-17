@@ -1,0 +1,78 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}{{$st := $d.State}}
+<div class="page-head">
+  <div>
+    <h1>Multi-WAN</h1>
+    <p class="muted">Beberapa koneksi internet. Tiap gateway dipantau dengan ping ke alamat <i>monitor</i>-nya lewat link itu sendiri. Mode <b>failover</b> memakai gateway sehat dengan prioritas terkecil; mode <b>balance</b> membagi koneksi ke semua gateway sehat sesuai bobot.</p>
+  </div>
+  {{if $d.RunActive}}{{if $st.Route}}<span class="state ok"><span class="dot"></span>Internet lewat {{$st.Route}}</span>{{else if $st.Gateways}}<span class="state warn"><span class="dot"></span>Tidak ada gateway sehat</span>{{else}}<span class="state warn"><span class="dot"></span>Monitor belum berjalan</span>{{end}}{{end}}
+</div>
+
+{{if not .Cfg.WAN.Active}}
+<p class="flash warn">Multi-WAN belum dipakai: internet memakai route default biasa{{range $d.DefaultRoutes}} via <code>{{.Via}}</code>{{end}}. Tambahkan gateway di bawah; route default yang ada otomatis dijadikan gateway pertama.</p>
+{{end}}
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Gateway</h2><span class="muted small">mode {{.Cfg.WAN.Mode}} · probe tiap {{.Cfg.WAN.Interval}} detik</span></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Nama</th><th>Interface</th><th>Gateway</th><th>Monitor</th><th class="num">Prioritas</th><th class="num">Bobot</th><th>Status</th><th class="num">Latensi</th><th class="num">Loss</th><th></th></tr></thead>
+  <tbody>
+  {{range .Cfg.WAN.Gateways}}{{$g := .}}{{$live := gwState $st .Name}}
+  <tr class="{{if .Disabled}}off{{end}}">
+    <td><b>{{.Name}}</b>{{if $live.Active}} <span class="pill ok">aktif</span>{{end}}</td>
+    <td>{{.Interface}}{{with $live.Dev}} <code>{{.}}</code>{{end}}</td><td><code>{{.Via}}</code></td><td><code>{{.Monitor}}</code></td>
+    <td class="num">{{.Priority}}</td><td class="num">{{.Weight}}</td>
+    <td>{{if .Disabled}}<span class="tag">nonaktif</span>{{else if not $live.Checked}}<span class="tag">belum dicek</span>{{else if $live.Up}}<span class="pill ok">up</span>{{else}}<span class="pill bad" title="{{$live.LastError}}">down</span>{{end}}
+      {{if $live.Checked}}<small class="muted">sejak {{when $live.Since}}</small>{{end}}</td>
+    <td class="num">{{if $live.Up}}{{ms $live.RTT}}{{else}}-{{end}}</td><td class="num">{{if $live.Checked}}{{$live.Loss}}%{{else}}-{{end}}</td>
+    <td class="ops">
+      <a class="btn ghost" href="/wan?edit={{.Name}}#gw-form">Edit</a>
+      <form method="post" action="/wan/gateways/{{.Name}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
+      <form method="post" action="/wan/gateways/{{.Name}}/delete" data-confirm="Hapus gateway {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>
+    </td>
+  </tr>
+  {{else}}<tr><td colspan="10" class="muted">Belum ada gateway.</td></tr>{{end}}
+  </tbody></table></div>
+</section>
+
+<form id="gw-form" class="card form" method="post" action="/wan/gateways/save">
+  {{$e := $d.Edit}}
+  <h2>{{if $e.Name}}Ubah gateway {{$e.Name}}{{else}}Tambah gateway{{end}}</h2>
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <input type="hidden" name="orig" value="{{$e.Name}}">
+  <div class="grid">
+    <label>Nama<input name="name" required pattern="[a-z][a-z0-9_\-]{0,30}" value="{{$e.Name}}" placeholder="isp2"></label>
+    <label>Interface
+      <select name="interface">{{range .Cfg.Interfaces}}<option value="{{.Name}}" {{if eq .Name $e.Interface}}selected{{end}}>{{.Name}} ({{.Device}}, zona {{.Zone}})</option>{{end}}</select></label>
+    <label>IP gateway <small class="muted">router ISP di subnet interface itu</small><input name="via" required value="{{$e.Via}}" placeholder="100.64.0.1"></label>
+    <label>Monitor <small class="muted">IP yang di-ping lewat gateway ini; beda per gateway</small><input name="monitor" required value="{{$e.Monitor}}" placeholder="8.8.8.8"></label>
+    <label>Prioritas <small class="muted">failover: kecil dipakai dulu</small><input name="priority" type="number" min="1" max="100" value="{{if $e.Priority}}{{$e.Priority}}{{end}}"></label>
+    <label>Bobot <small class="muted">balance</small><input name="weight" type="number" min="1" max="100" value="{{or $e.Weight 1}}"></label>
+  </div>
+  <div class="row"><label class="check"><input type="checkbox" name="disabled" {{if $e.Disabled}}checked{{end}}> Nonaktif</label></div>
+  <div class="row"><button>Simpan</button>{{if $e.Name}}<a class="btn ghost" href="/wan">Batal</a>{{end}}</div>
+</form>
+
+<div class="split even">
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Pengaturan</h2></div>
+  <form class="form panel-body" method="post" action="/wan/settings">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <label>Mode
+        <select name="mode"><option value="failover" {{if eq .Cfg.WAN.Mode "failover"}}selected{{end}}>failover</option><option value="balance" {{if eq .Cfg.WAN.Mode "balance"}}selected{{end}}>balance (load balancing)</option></select></label>
+      <label>Probe tiap (detik)<input name="interval" type="number" min="1" max="300" value="{{.Cfg.WAN.Interval}}"></label>
+      <label>Down setelah probe gagal berturut-turut<input name="down_after" type="number" min="1" max="100" value="{{.Cfg.WAN.DownAfter}}"></label>
+    </div>
+    <div class="row"><button>Simpan</button></div>
+  </form>
+</section>
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Kejadian</h2></div>
+  <div class="table-wrap flush"><table>
+  <tbody>{{range $st.Events}}<tr><td class="nowrap muted">{{when .Time}}</td><td>{{.Text}}</td></tr>{{else}}<tr><td class="muted">Belum ada.</td></tr>{{end}}</tbody>
+  </table></div>
+</section>
+</div>
+<p class="muted small">Untuk internet keluar lewat beberapa link, tambahkan <a href="/nat">source NAT</a> masquerade ke zona link tersebut. Koneksi yang sudah berjalan lewat link yang putus berakhir sendiri; koneksi baru langsung memakai link yang sehat.</p>
+{{end}}

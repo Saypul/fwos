@@ -32,6 +32,72 @@ type Config struct {
 	WireGuard  WireGuard   `yaml:"wireguard,omitempty"`
 	IDS        IDS         `yaml:"ids,omitempty"`
 	DDoS       DDoS        `yaml:"ddos,omitempty"`
+	NAT        NAT         `yaml:"nat,omitempty"`
+	WAN        WAN         `yaml:"wan,omitempty"`
+}
+
+// NAT translates addresses: Source rules hide internal networks behind the
+// outgoing interface (masquerade) or a fixed address, Forwards publish an
+// internal server on a port of the firewall. A forward also opens the
+// forward chain for exactly that traffic.
+type NAT struct {
+	Source   []SourceNAT   `yaml:"source,omitempty"`
+	Forwards []PortForward `yaml:"forwards,omitempty"`
+}
+
+type SourceNAT struct {
+	ID       string   `yaml:"id"`
+	Out      string   `yaml:"out"`           // zone traffic leaves through
+	Src      []string `yaml:"src,omitempty"` // empty = any
+	To       string   `yaml:"to,omitempty"`  // empty = masquerade (address of the outgoing interface)
+	Disabled bool     `yaml:"disabled,omitempty"`
+	Comment  string   `yaml:"comment,omitempty"`
+}
+
+type PortForward struct {
+	ID       string   `yaml:"id"`
+	In       string   `yaml:"in"`                // zone the requests arrive from
+	Proto    string   `yaml:"proto"`             // tcp | udp | tcp_udp
+	Port     string   `yaml:"port"`              // external port or range
+	Dst      string   `yaml:"dst,omitempty"`     // external address it applies to, empty = any
+	Src      []string `yaml:"src,omitempty"`     // allowed sources, empty = any
+	To       string   `yaml:"to"`                // internal server
+	ToPort   string   `yaml:"to_port,omitempty"` // empty = same as Port
+	Disabled bool     `yaml:"disabled,omitempty"`
+	Comment  string   `yaml:"comment,omitempty"`
+}
+
+// WAN makes the default route follow the health of several internet
+// gateways: "failover" uses the healthy gateway with the lowest priority,
+// "balance" spreads connections over all healthy ones by weight. Each
+// gateway is probed by pinging Monitor through it.
+type WAN struct {
+	Mode      string    `yaml:"mode,omitempty"`
+	Interval  int       `yaml:"interval,omitempty"`   // seconds between probes
+	DownAfter int       `yaml:"down_after,omitempty"` // failed probes in a row before a gateway is down
+	Gateways  []Gateway `yaml:"gateways,omitempty"`
+}
+
+type Gateway struct {
+	Name      string `yaml:"name"`
+	Interface string `yaml:"interface"` // interface name
+	Via       string `yaml:"via"`
+	Monitor   string `yaml:"monitor"` // address pinged through this gateway
+	Priority  int    `yaml:"priority,omitempty"`
+	Weight    int    `yaml:"weight,omitempty"`
+	Disabled  bool   `yaml:"disabled,omitempty"`
+}
+
+func (w WAN) Active() bool { return len(w.Gateways) > 0 }
+
+// Interface returns the interface with the given name.
+func (c *Config) Iface(name string) *Interface {
+	for i := range c.Interfaces {
+		if c.Interfaces[i].Name == name {
+			return &c.Interfaces[i]
+		}
+	}
+	return nil
 }
 
 // DDoS limits floods arriving on Zones (the internet-facing side). Rates
@@ -327,6 +393,33 @@ func (c *Config) applyDefaults() {
 	}{{&d.SynRate, 100}, {&d.ConnLimit, 1000}, {&d.UDPRate, 1000}, {&d.ICMPRate, 20}, {&d.BanAfter, 600}} {
 		if *v.f == 0 {
 			*v.f = v.def
+		}
+	}
+	if c.WAN.Mode == "" {
+		c.WAN.Mode = "failover"
+	}
+	if c.WAN.Interval == 0 {
+		c.WAN.Interval = 5
+	}
+	if c.WAN.DownAfter == 0 {
+		c.WAN.DownAfter = 3
+	}
+	for i := range c.WAN.Gateways {
+		if c.WAN.Gateways[i].Priority == 0 {
+			c.WAN.Gateways[i].Priority = i + 1
+		}
+		if c.WAN.Gateways[i].Weight == 0 {
+			c.WAN.Gateways[i].Weight = 1
+		}
+	}
+	for i := range c.NAT.Source {
+		if c.NAT.Source[i].ID == "" {
+			c.NAT.Source[i].ID = NewID()
+		}
+	}
+	for i := range c.NAT.Forwards {
+		if c.NAT.Forwards[i].ID == "" {
+			c.NAT.Forwards[i].ID = NewID()
 		}
 	}
 	if c.IDS.Mode == "" {
@@ -633,6 +726,8 @@ func (c *Config) Validate() error {
 	c.validateWireGuard(add, zones)
 	c.validateIDS(add, zones)
 	c.validateDDoS(add, zones)
+	c.validateNAT(add, zones, ids)
+	c.validateWAN(add)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
@@ -822,6 +917,16 @@ func (c *Config) ZoneRefs(zone string) []string {
 	if slices.Contains(c.DDoS.Zones, zone) {
 		refs = append(refs, "ddos.zones")
 	}
+	for _, n := range c.NAT.Source {
+		if n.Out == zone {
+			refs = append(refs, "nat source "+n.ID)
+		}
+	}
+	for _, f := range c.NAT.Forwards {
+		if f.In == zone {
+			refs = append(refs, "port forward "+f.ID)
+		}
+	}
 	return refs
 }
 
@@ -854,6 +959,16 @@ func (c *Config) RenameZone(old, new string) {
 	for i, z := range c.DDoS.Zones {
 		if z == old {
 			c.DDoS.Zones[i] = new
+		}
+	}
+	for i := range c.NAT.Source {
+		if c.NAT.Source[i].Out == old {
+			c.NAT.Source[i].Out = new
+		}
+	}
+	for i := range c.NAT.Forwards {
+		if c.NAT.Forwards[i].In == old {
+			c.NAT.Forwards[i].In = new
 		}
 	}
 }
@@ -1037,4 +1152,150 @@ func (c *Config) DDoSAllow() []netip.Prefix {
 		}
 	}
 	return out
+}
+
+func (c *Config) validateNAT(add func(string, ...any), zones, ruleIDs map[string]bool) {
+	seen := map[string]bool{}
+	id := func(where, v string) {
+		if !idRe.MatchString(v) || seen[v] || ruleIDs[v] {
+			add("%s: id missing, invalid or duplicated", where)
+		}
+		seen[v] = true
+	}
+	for n, s := range c.NAT.Source {
+		where := fmt.Sprintf("nat source #%d (%s)", n+1, s.ID)
+		id(where, s.ID)
+		if !zones[s.Out] {
+			add("%s: unknown zone %q", where, s.Out)
+		}
+		src, err := c.ResolveAddrs(s.Src)
+		if err != nil {
+			add("%s: src: %v", where, err)
+		}
+		if s.To != "" {
+			to, err := netip.ParseAddr(s.To)
+			if err != nil {
+				add("%s: to %q is not an IP address", where, s.To)
+			} else {
+				for _, p := range src {
+					if p.Addr().Is4() != to.Is4() {
+						add("%s: source %s and address %s are different IP families", where, p, to)
+					}
+				}
+			}
+		}
+		if !commentRe.MatchString(s.Comment) {
+			add("%s: comment contains forbidden characters", where)
+		}
+	}
+	ext := map[string]bool{}
+	for n, f := range c.NAT.Forwards {
+		where := fmt.Sprintf("port forward #%d (%s)", n+1, f.ID)
+		id(where, f.ID)
+		if !zones[f.In] {
+			add("%s: unknown zone %q", where, f.In)
+		}
+		if f.Proto != "tcp" && f.Proto != "udp" && f.Proto != "tcp_udp" {
+			add("%s: proto must be tcp, udp or tcp_udp", where)
+		}
+		if err := validPort(f.Port); err != nil {
+			add("%s: port %q: %v", where, f.Port, err)
+		}
+		if f.ToPort != "" {
+			if err := validPort(f.ToPort); err != nil || strings.Contains(f.ToPort, "-") {
+				add("%s: to_port %q must be a single port", where, f.ToPort)
+			}
+		}
+		to, err := netip.ParseAddr(f.To)
+		if err != nil {
+			add("%s: to %q is not an IP address", where, f.To)
+		}
+		if f.Dst != "" {
+			if d, err := netip.ParseAddr(f.Dst); err != nil || (to.IsValid() && d.Is4() != to.Is4()) {
+				add("%s: dst %q must be an IP address of the same family as to", where, f.Dst)
+			}
+		}
+		src, err := c.ResolveAddrs(f.Src)
+		if err != nil {
+			add("%s: src: %v", where, err)
+		}
+		for _, p := range src {
+			if to.IsValid() && p.Addr().Is4() != to.Is4() {
+				add("%s: source %s and server %s are different IP families", where, p, to)
+			}
+		}
+		if !commentRe.MatchString(f.Comment) {
+			add("%s: comment contains forbidden characters", where)
+		}
+		if !f.Disabled {
+			for _, p := range strings.Split(strings.ReplaceAll(f.Proto, "tcp_udp", "tcp,udp"), ",") {
+				k := f.In + "/" + p + "/" + f.Dst + "/" + f.Port
+				if ext[k] {
+					add("%s: %s port %s from zone %s is already forwarded", where, p, f.Port, f.In)
+				}
+				ext[k] = true
+			}
+		}
+	}
+}
+
+func (c *Config) validateWAN(add func(string, ...any)) {
+	w := c.WAN
+	if !w.Active() {
+		return
+	}
+	if w.Mode != "failover" && w.Mode != "balance" {
+		add("wan.mode must be failover or balance")
+	}
+	if w.Interval < 1 || w.Interval > 300 {
+		add("wan.interval must be 1..300 seconds")
+	}
+	if w.DownAfter < 1 || w.DownAfter > 100 {
+		add("wan.down_after must be 1..100")
+	}
+	for _, r := range c.Routes {
+		if p, err := ParsePrefix(r.To); err == nil && p.Bits() == 0 && p.Addr().Is4() {
+			add("routes: remove the IPv4 default route %s via %s; with wan.gateways the gateways provide it", r.To, r.Via)
+		}
+	}
+	names, mons := map[string]bool{}, map[netip.Addr]bool{}
+	for _, g := range w.Gateways {
+		where := "wan gateway " + g.Name
+		if !nameRe.MatchString(g.Name) || names[g.Name] {
+			add("%s: name invalid or duplicated", where)
+		}
+		names[g.Name] = true
+		i := c.Iface(g.Interface)
+		if i == nil {
+			add("%s: unknown interface %q", where, g.Interface)
+		}
+		via, err := netip.ParseAddr(g.Via)
+		if err != nil || !via.Is4() {
+			add("%s: via %q must be an IPv4 address", where, g.Via)
+		} else if i != nil {
+			inside := false
+			for _, a := range i.Addresses {
+				if p, err := netip.ParsePrefix(a); err == nil && p.Masked().Contains(via) && p.Addr() != via {
+					inside = true
+				}
+			}
+			if !inside {
+				add("%s: via %s is not inside a subnet of interface %s", where, via, g.Interface)
+			}
+		}
+		mon, err := netip.ParseAddr(g.Monitor)
+		switch {
+		case err != nil || !mon.Is4():
+			add("%s: monitor %q must be an IPv4 address (e.g. 1.1.1.1)", where, g.Monitor)
+		case mons[mon]:
+			add("%s: monitor %s is used by another gateway; each needs its own", where, mon)
+		}
+		mons[mon] = true
+		if g.Priority < 1 || g.Priority > 100 {
+			add("%s: priority must be 1..100", where)
+		}
+		if g.Weight < 1 || g.Weight > 100 {
+			add("%s: weight must be 1..100", where)
+		}
+	}
 }

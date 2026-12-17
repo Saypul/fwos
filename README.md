@@ -33,6 +33,8 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **Jaringan** | Interface (VLAN, MTU, beberapa alamat), routing statis, hostname & DNS lewat form; deteksi NIC; ganti nama zona otomatis memperbarui semua referensi. |
 | **Aman diubah** | Konfigurasi *kandidat* vs *berjalan* dengan diff; **commit-confirm** (rollback otomatis bila tidak dikonfirmasi, juga setelah reboot); akses manajemen tidak bisa terkunci oleh rule sendiri. |
 | **Monitoring** | Dashboard, grafik trafik RX/TX per interface (1 jam / 24 jam), viewer log drop real-time dengan filter dan "teratas". |
+| **NAT** | Port forward (DNAT, TCP/UDP, rentang port, batasi sumber, IPv4 & IPv6) dengan rule forward otomatis; source NAT masquerade atau ke alamat tetap. |
+| **Multi-WAN** | Beberapa koneksi internet dengan pemantauan ping per gateway; **failover** otomatis (hitungan detik) atau **load balancing** berbobot; status, latensi, loss dan riwayat kejadian di panel; `fwctl wan`. |
 | **Anti-DDoS** | Batas per IP sumber untuk SYN flood, koneksi bersamaan, UDP dan ICMP flood; batas khusus dan total per port; buang paket TCP tidak valid, bogon dan spoofing; pelanggar berulang otomatis di-ban; daftar penyerang teratas dan pemakaian tabel koneksi di panel. |
 | **Blocklist** | Feed (Spamhaus DROP, FireHOL, dll.) diperbarui otomatis, blokir manual seketika (juga dari halaman Log), **auto-ban scanner** di kernel. Di-drop sebelum conntrack. **Halaman blokir** untuk klien yang membuka situs terblokir. |
 | **VPN** | WireGuard untuk HP/laptop dan site-to-site; tambah peer dari web dengan **QR code**; zona `vpn` sendiri; peer baru tanpa memutus tunnel lain. |
@@ -227,6 +229,25 @@ Dengan `blocklist.block_page: true` (Blocklist → Pengaturan), klien internal y
 - **HTTP** dialihkan ke halaman "Situs ini diblokir" dari firewall (port 8081, hanya bisa dicapai lewat pengalihan ini), berisi alamat, alasan (mis. domain dan keterangannya) dan waktu.
 - **HTTPS** langsung diputus dengan TCP reset sehingga browser gagal seketika, tidak menunggu timeout. Menampilkan halaman untuk HTTPS butuh SSL inspection (sertifikat firewall dipasang di setiap klien); tanpa itu browser hanya akan menampilkan peringatan sertifikat.
 
+## NAT
+
+Menu **Firewall → NAT** atau `nat:` di `config.yaml`. Topologi bawaan (di belakang VyOS) tidak butuh NAT; NAT dipakai bila Bentara OS berdiri langsung di tepi internet.
+
+- **Port forward**: `in` (zona asal), `proto` (tcp/udp/tcp_udp), `port` (port luar atau rentang), `to` (server internal), `to_port` (kosong = sama), opsional `dst` (alamat luar tertentu) dan `src` (sumber yang boleh). Rule forward untuk trafik itu dibuat otomatis dan diletakkan sebelum rule Anda; server melihat IP klien asli.
+- **Source NAT**: `out` (zona keluar), `src` (kosong = semua IPv4), `to` (kosong = masquerade dengan alamat interface keluar, cocok untuk IP dinamis/multi-WAN).
+- Belum didukung: hairpin NAT (akses dari LAN ke IP publik firewall sendiri).
+
+## Multi-WAN
+
+Menu **Jaringan → Multi-WAN** atau `wan:` di `config.yaml`. Setiap gateway (`interface`, `via`) dipantau dengan ping ke alamat `monitor` miliknya lewat link itu sendiri (route host otomatis), tiap `interval` detik; gateway dianggap down setelah `down_after` probe gagal berturut-turut dan up lagi setelah 2 probe berhasil.
+
+| Mode | Route default |
+|---|---|
+| `failover` | gateway sehat dengan `priority` terkecil |
+| `balance` | semua gateway sehat (multipath per koneksi, sesuai `weight`) |
+
+Monitor berjalan di dalam `fwos-web`. Route cadangan per gateway (metric 100+prioritas) dipasang networkd, jadi bila monitor berhenti internet tetap jalan lewat urutan prioritas. Gateway pertama yang ditambahkan dari panel otomatis mengambil alih route default statis yang ada. Status di panel atau `fwctl wan`. Untuk internet keluar lewat beberapa link biasanya juga perlu source NAT masquerade ke zona link-link itu.
+
 ## Anti-DDoS
 
 Menu **Firewall → Anti-DDoS** atau bagian `ddos:` di `config.yaml`. Berlaku untuk trafik yang masuk dari `ddos.zones` (sisi internet), per IP sumber:
@@ -395,6 +416,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] WireGuard untuk akses remote dan site-to-site
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
+- [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
 - [x] Anti-DDoS (batas per IP, per layanan, anti-spoofing, ban otomatis)
 - [x] Halaman blokir untuk situs di blocklist
 - [x] ISO installer (Debian 13 netboot + preseed + wizard setup awal)

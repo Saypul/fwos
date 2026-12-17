@@ -383,3 +383,4 @@ body.plain main.blocked-main { flex: 1; display: grid; place-items: start center
 .blocked-facts dt { color: var(--muted); font-size: 13px; }
 .blocked-facts dd { margin: 0; font-size: 13.5px; overflow-wrap: anywhere; }
 @media (max-width: 600px) { .blocked-card { padding: 22px 18px; } body.plain main.blocked-main { padding: 24px 12px; } .blocked-facts div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
+.card.form + .panel, .card.form + .split { margin-top: 20px; }

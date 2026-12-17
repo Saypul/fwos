@@ -1,0 +1,93 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$cnt := .Data.Counters}}{{$zones := .Data.Zones}}
+<div class="page-head">
+  <div>
+    <h1>NAT</h1>
+    <p class="muted"><b>Port forward</b> (DNAT) mempublikasikan server internal di port firewall dan otomatis membuka rule forward untuk trafik itu saja. <b>Source NAT</b> menyembunyikan jaringan internal di balik alamat interface keluar (masquerade) atau alamat tetap.</p>
+  </div>
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Port forward</h2></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Dari zona</th><th>Protokol</th><th>Port luar</th><th>Alamat luar</th><th>Sumber</th><th>Server internal</th><th class="num">Hit</th><th>Keterangan</th><th></th></tr></thead>
+  <tbody>
+  {{range .Cfg.NAT.Forwards}}
+  <tr class="{{if .Disabled}}off{{end}}">
+    <td><span class="tag">{{.In}}</span></td><td>{{.Proto}}</td><td><code>{{.Port}}</code></td>
+    <td>{{if .Dst}}<code>{{.Dst}}</code>{{else}}<span class="muted">semua</span>{{end}}</td>
+    <td>{{if .Src}}{{join .Src ", "}}{{else}}<span class="muted">any</span>{{end}}</td>
+    <td><code>{{.To}}{{if .ToPort}}:{{.ToPort}}{{end}}</code></td>
+    <td class="num">{{with index $cnt (printf "nat-%s" .ID)}}{{.Packets}}{{else}}-{{end}}</td>
+    <td>{{.Comment}}</td>
+    <td class="ops">
+      <a class="btn ghost" href="/nat?fwd={{.ID}}#fwd-form">Edit</a>
+      <form method="post" action="/nat/forwards/{{.ID}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
+      <form method="post" action="/nat/forwards/{{.ID}}/delete" data-confirm="Hapus port forward {{.Port}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>
+    </td>
+  </tr>
+  {{else}}<tr><td colspan="9" class="muted">Belum ada port forward.</td></tr>{{end}}
+  </tbody></table></div>
+</section>
+
+<form id="fwd-form" class="card form" method="post" action="/nat/forwards/save">
+  <h2>Tambah / ubah port forward</h2>
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  {{$f := .Data.Fwd}}
+  <input type="hidden" name="id" value="{{$f.ID}}">
+  <div class="grid">
+    <label>Dari zona <small class="muted">biasanya zona internet</small>
+      <select name="in">{{range $zones}}<option {{if eq . $f.In}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <label>Protokol
+      <select name="proto">{{range $.Data.Protos}}<option {{if eq . $f.Proto}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <label>Port luar <small class="muted">mis. 8080 atau 5000-5010</small><input name="port" required value="{{$f.Port}}"></label>
+    <label>Server internal <small class="muted">IP</small><input name="to" required value="{{$f.To}}" placeholder="10.10.1.5"></label>
+    <label>Port server <small class="muted">kosong = sama</small><input name="to_port" value="{{$f.ToPort}}" placeholder="80"></label>
+    <label>Alamat luar <small class="muted">opsional, bila punya beberapa IP</small><input name="dst" value="{{$f.Dst}}"></label>
+    <label class="wide">Hanya dari sumber <small class="muted">IP/CIDR/objek, kosong = semua</small><input name="src" value="{{join $f.Src ", "}}" list="objs"></label>
+    <label class="wide">Keterangan<input name="comment" value="{{$f.Comment}}" maxlength="120"></label>
+  </div>
+  <div class="row"><label class="check"><input type="checkbox" name="disabled" {{if $f.Disabled}}checked{{end}}> Nonaktif</label></div>
+  <div class="row"><button>Simpan</button>{{if $f.ID}}<a class="btn ghost" href="/nat">Batal</a>{{end}}</div>
+</form>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Source NAT</h2></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Keluar lewat zona</th><th>Sumber</th><th>Diterjemahkan ke</th><th class="num">Hit</th><th>Keterangan</th><th></th></tr></thead>
+  <tbody>
+  {{range .Cfg.NAT.Source}}
+  <tr class="{{if .Disabled}}off{{end}}">
+    <td><span class="tag">{{.Out}}</span></td>
+    <td>{{if .Src}}{{join .Src ", "}}{{else}}<span class="muted">semua IPv4</span>{{end}}</td>
+    <td>{{if .To}}<code>{{.To}}</code>{{else}}masquerade <span class="muted">(alamat interface keluar)</span>{{end}}</td>
+    <td class="num">{{with index $cnt (printf "nat-%s" .ID)}}{{.Packets}}{{else}}-{{end}}</td>
+    <td>{{.Comment}}</td>
+    <td class="ops">
+      <a class="btn ghost" href="/nat?snat={{.ID}}#snat-form">Edit</a>
+      <form method="post" action="/nat/source/{{.ID}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
+      <form method="post" action="/nat/source/{{.ID}}/delete" data-confirm="Hapus source NAT ini?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>
+    </td>
+  </tr>
+  {{else}}<tr><td colspan="6" class="muted">Belum ada source NAT: alamat internal keluar apa adanya (cocok bila router lain di depan sudah NAT).</td></tr>{{end}}
+  </tbody></table></div>
+</section>
+
+<form id="snat-form" class="card form" method="post" action="/nat/source/save">
+  <h2>Tambah / ubah source NAT</h2>
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  {{$n := .Data.Snat}}
+  <input type="hidden" name="id" value="{{$n.ID}}">
+  <div class="grid">
+    <label>Keluar lewat zona
+      <select name="out">{{range $zones}}<option {{if eq . $n.Out}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <label>Sumber <small class="muted">IP/CIDR/objek, kosong = semua IPv4</small><input name="src" value="{{join $n.Src ", "}}" list="objs"></label>
+    <label>Terjemahkan ke <small class="muted">kosong = masquerade</small><input name="to" value="{{$n.To}}" placeholder="alamat publik tetap"></label>
+    <label class="wide">Keterangan<input name="comment" value="{{$n.Comment}}" maxlength="120"></label>
+  </div>
+  <div class="row"><label class="check"><input type="checkbox" name="disabled" {{if $n.Disabled}}checked{{end}}> Nonaktif</label></div>
+  <div class="row"><button>Simpan</button>{{if $n.ID}}<a class="btn ghost" href="/nat">Batal</a>{{end}}</div>
+</form>
+<p class="muted small">Catatan: akses dari LAN ke alamat publik firewall sendiri (hairpin NAT) belum didukung; dari LAN pakai IP internal server.</p>
+<datalist id="objs">{{range .Cfg.Objects}}<option value="{{.Name}}">{{end}}</datalist>
+{{end}}

@@ -31,9 +31,11 @@
     <a href="/logs"{{if eq .Page "logs"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#logs"/></svg><span>Log</span></a>
     <span class="group">Jaringan</span>
     <a href="/network"{{if eq .Page "network"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#network"/></svg><span>Interface &amp; routing</span></a>
+    <a href="/wan"{{if eq .Page "wan"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#wan"/></svg><span>Multi-WAN</span></a>
     <a href="/wireguard"{{if or (eq .Page "wireguard") (eq .Page "wg_peer")}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#vpn"/></svg><span>VPN WireGuard</span></a>
     <span class="group">Firewall</span>
     <a href="/rules"{{if eq .Page "rules"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#rules"/></svg><span>Rules</span></a>
+    <a href="/nat"{{if eq .Page "nat"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#nat"/></svg><span>NAT</span></a>
     <a href="/objects"{{if eq .Page "objects"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#objects"/></svg><span>Objek</span></a>
     <a href="/ddos"{{if eq .Page "ddos"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#ddos"/></svg><span>Anti-DDoS</span></a>
     <a href="/blocklist"{{if eq .Page "blocklist"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#blocklist"/></svg><span>Blocklist</span></a>
