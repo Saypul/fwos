@@ -146,3 +146,56 @@ func TestGeoIPRender(t *testing.T) {
 		t.Error("off: chain must go, sets must stay for the element file")
 	}
 }
+
+func TestQoSRender(t *testing.T) {
+	c := loadExample(t)
+	c.QoS = config.QoS{
+		Links:   []config.QoSLink{{Interface: "upstream", UploadMbit: 45, DownloadMbit: 90}, {Interface: "downstream", UploadMbit: 100}},
+		Classes: []config.QoSClass{{Name: "voip", Priority: "voice", Proto: "udp", Ports: []string{"5060"}}, {Name: "nas", Priority: "bulk", Dst: []string{"2001:db8::5"}}},
+		Limits:  []config.QoSLimit{{Name: "tamu", Addresses: []string{"10.20.0.0/24"}, DownloadMbit: 5, UploadMbit: 2, PerHost: true}, {Name: "kantor", Addresses: []string{"10.30.0.0/24"}, DownloadMbit: 50}},
+	}
+	files, err := All(c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nft := files[NftFile]
+	for _, want := range []string{
+		`type filter hook postrouting priority mangle; policy accept;`,
+		`meta nfproto ipv4 meta l4proto udp th dport { 5060 } ip dscp set 46 ct mark set ct mark and 0x00ffffff or 0xb9000000 counter comment "fwos:qos-voip"`,
+		`meta nfproto ipv6 meta l4proto udp th dport { 5060 } ip6 dscp set 46`,
+		`meta nfproto ipv6 ip6 daddr @qos_nas_dst_v6 ip6 dscp set 8 ct mark set ct mark and 0x00ffffff or 0x21000000`,
+		`ip daddr @qos_lim_tamu_v4 add @qos_m_tamu_dl_v4 { ip daddr limit rate over 625 kbytes/second burst 156 kbytes } counter drop comment "fwos:qos-limit"`,
+		`ip saddr @qos_lim_tamu_v4 add @qos_m_tamu_ul_v4 { ip saddr limit rate over 250 kbytes/second burst 64 kbytes }`,
+		`ip daddr @qos_lim_kantor_v4 limit rate over 6250 kbytes/second burst 1562 kbytes counter drop`,
+	} {
+		if !strings.Contains(nft, want) {
+			t.Errorf("ruleset missing %q", want)
+		}
+	}
+	if strings.Contains(nft, "meta nfproto ipv4 ip daddr @qos_nas") {
+		t.Error("IPv6-only class rendered for IPv4")
+	}
+	fwd := nft[strings.Index(nft, "chain forward"):]
+	if strings.Index(fwd, "qos-limit") > strings.Index(fwd, "ct state established") {
+		t.Error("limits must come before the established accept")
+	}
+	sh := files[QoSScript]
+	for _, want := range []string{"tc qdisc replace dev ens18 root cake bandwidth 45mbit diffserv4 nat dual-srchost", "ip link add fwq0 type ifb",
+		"action ctinfo dscp 0xfc000000 0x01000000 action mirred egress redirect dev fwq0", "tc qdisc replace dev fwq0 root cake bandwidth 90mbit diffserv4 nat dual-dsthost ingress",
+		"tc qdisc replace dev ens19 root cake bandwidth 100mbit", "tc qdisc del dev ens19 ingress"} {
+		if !strings.Contains(sh, want) {
+			t.Errorf("qos.sh missing %q:\n%s", want, sh)
+		}
+	}
+	if strings.Contains(sh, "fwq1") {
+		t.Error("download IFB for a link without download shaping")
+	}
+	if _, err := exec.LookPath("nft"); err == nil {
+		nft = strings.Replace(nft, BlocklistDir+"/*.nft", t.TempDir()+"/*.nft", 1)
+		f := t.TempDir() + "/r.nft"
+		os.WriteFile(f, []byte(nft), 0o600)
+		if out, err := exec.Command("nft", "-c", "-f", f).CombinedOutput(); err != nil && !strings.Contains(string(out), "Operation not permitted") {
+			t.Fatalf("nft rejected: %v\n%s", err, out)
+		}
+	}
+}

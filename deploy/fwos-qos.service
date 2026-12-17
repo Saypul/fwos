@@ -1,0 +1,14 @@
+[Unit]
+Description=Bentara OS traffic shaping (QoS)
+Documentation=file:///usr/share/doc/fwos/README.md
+After=network-online.target fwos-firewall.service
+Wants=network-online.target
+ConditionPathExists=/etc/fwos/qos.sh
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh /etc/fwos/qos.sh
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,81 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}{{$cnt := $d.Counters}}
+<div class="page-head">
+  <div>
+    <h1>QoS</h1>
+    <p class="muted">Shaping link internet dengan CAKE: antrean tetap pendek (tanpa bufferbloat), bandwidth dibagi adil per perangkat, dan trafik dibagi ke 4 prioritas: <b>voice</b> (VoIP), <b>video</b> (meeting, streaming), <b>normal</b>, <b>bulk</b> (unduhan besar, backup). Isi kecepatan sedikit di bawah kecepatan nyata link (±90%) agar antrean ada di firewall, bukan di modem ISP.</p>
+  </div>
+</div>
+
+{{range $d.Stats}}
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">{{.Interface}}</h2><span class="muted small">upload {{bytes (div .UpBW 8)}}/s{{if .DownBW}} · download {{bytes (div .DownBW 8)}}/s{{end}}</span></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Prioritas</th><th class="num">Upload</th><th class="num">Drop</th><th class="num">Delay</th><th class="num">Download</th><th class="num">Drop</th><th class="num">Delay</th></tr></thead>
+  <tbody>{{$dl := .Download}}{{range $i, $t := .Upload}}<tr><td><b>{{$t.Name}}</b></td><td class="num">{{bytes $t.Bytes}}</td><td class="num">{{$t.Drops}}</td><td class="num">{{$t.AvgDelayUS}} µs</td>
+    {{with index1 $dl $i}}<td class="num">{{bytes .Bytes}}</td><td class="num">{{.Drops}}</td><td class="num">{{.AvgDelayUS}} µs</td>{{else}}<td colspan="3" class="muted">tidak di-shape</td>{{end}}</tr>{{end}}</tbody>
+  </table></div>
+</section>
+{{end}}
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Link yang di-shape</h2></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Interface</th><th class="num">Upload</th><th class="num">Download</th><th></th></tr></thead>
+  <tbody>{{range .Cfg.QoS.Links}}<tr><td><b>{{.Interface}}</b></td><td class="num">{{.UploadMbit}} Mbit</td><td class="num">{{if .DownloadMbit}}{{.DownloadMbit}} Mbit{{else}}<span class="muted">tidak di-shape</span>{{end}}</td>
+    <td class="ops"><form method="post" action="/qos/links"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="interface" value="{{.Interface}}"><input type="hidden" name="delete" value="1"><button class="ghost danger">Hapus</button></form></td></tr>
+  {{else}}<tr><td colspan="4" class="muted">Belum ada link yang di-shape.</td></tr>{{end}}</tbody></table></div>
+  <form class="form inline-form panel-foot" method="post" action="/qos/links"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <label>Interface<select name="interface">{{range .Cfg.Interfaces}}<option value="{{.Name}}">{{.Name}} ({{.Zone}})</option>{{end}}</select></label>
+    <label>Upload (Mbit)<input name="upload" type="number" min="1" required placeholder="45"></label>
+    <label>Download (Mbit) <small class="muted">0 = tidak</small><input name="download" type="number" min="0" placeholder="90"></label>
+    <button>Simpan</button></form>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Kelas prioritas</h2></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Nama</th><th>Prioritas</th><th>Layanan</th><th>Sumber</th><th>Tujuan</th><th class="num">Koneksi</th><th>Keterangan</th><th></th></tr></thead>
+  <tbody>{{range .Cfg.QoS.Classes}}<tr class="{{if .Disabled}}off{{end}}"><td><b>{{.Name}}</b></td><td><span class="tag">{{.Priority}}</span></td>
+    <td>{{or .Proto "any"}}{{if .Ports}} / {{join .Ports ","}}{{end}}</td><td>{{if .Src}}{{join .Src ", "}}{{else}}<span class="muted">any</span>{{end}}</td><td>{{if .Dst}}{{join .Dst ", "}}{{else}}<span class="muted">any</span>{{end}}</td>
+    <td class="num">{{with index $cnt (printf "qos-%s" .Name)}}{{.Packets}}{{else}}-{{end}}</td><td>{{.Comment}}</td>
+    <td class="ops"><a class="btn ghost" href="/qos?class={{.Name}}#class-form">Edit</a>
+      <form method="post" action="/qos/classes"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="orig" value="{{.Name}}"><input type="hidden" name="op" value="toggle"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
+      <form method="post" action="/qos/classes"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="orig" value="{{.Name}}"><input type="hidden" name="op" value="delete"><button class="ghost danger">Hapus</button></form></td></tr>
+  {{else}}<tr><td colspan="8" class="muted">Belum ada kelas: semua trafik berprioritas normal (tetap dibagi adil per perangkat).</td></tr>{{end}}</tbody></table></div>
+  {{$e := $d.EditClass}}
+  <form id="class-form" class="form panel-foot" method="post" action="/qos/classes"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="orig" value="{{if $e.Name}}{{$e.Name}}{{end}}">
+    <div class="grid">
+      <label>Nama<input name="name" required pattern="[a-z][a-z0-9_\-]{0,30}" value="{{$e.Name}}" placeholder="voip"></label>
+      <label>Prioritas<select name="priority">{{range $d.Priorities}}<option {{if eq . $e.Priority}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+      <label>Protokol<select name="proto">{{range $d.Protos}}<option {{if eq . (or $e.Proto "any")}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+      <label>Port tujuan<input name="ports" value="{{join $e.Ports ", "}}" placeholder="5060, 10000-20000"></label>
+      <label>Sumber<input name="src" value="{{join $e.Src ", "}}" placeholder="IP/CIDR/objek" list="objs"></label>
+      <label>Tujuan<input name="dst" value="{{join $e.Dst ", "}}" placeholder="IP/CIDR/objek" list="objs"></label>
+      <label class="wide">Keterangan<input name="comment" value="{{$e.Comment}}" maxlength="120"></label>
+    </div>
+    <div class="row"><button>{{if $e.Name}}Simpan kelas{{else}}Tambah kelas{{end}}</button>{{if $e.Name}}<a class="btn ghost" href="/qos">Batal</a>{{end}}</div>
+  </form>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Batas bandwidth</h2></div>
+  <p class="panel-note muted">Batasi kecepatan alamat tertentu, misalnya Wi-Fi tamu. <b>Per perangkat</b>: setiap IP mendapat batas itu; tanpa itu seluruh grup berbagi satu batas.</p>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Nama</th><th>Alamat</th><th class="num">Download</th><th class="num">Upload</th><th>Cakupan</th><th class="num">Paket ditahan</th><th></th></tr></thead>
+  <tbody>{{range .Cfg.QoS.Limits}}<tr class="{{if .Disabled}}off{{end}}"><td><b>{{.Name}}</b></td><td>{{join .Addresses ", "}}</td>
+    <td class="num">{{if .DownloadMbit}}{{.DownloadMbit}} Mbit{{else}}-{{end}}</td><td class="num">{{if .UploadMbit}}{{.UploadMbit}} Mbit{{else}}-{{end}}</td>
+    <td>{{if .PerHost}}per perangkat{{else}}bersama{{end}}</td><td class="num">{{with index $cnt "qos-limit"}}{{.Packets}}{{else}}-{{end}}</td>
+    <td class="ops"><form method="post" action="/qos/limits"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="toggle"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
+      <form method="post" action="/qos/limits"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="delete"><button class="ghost danger">Hapus</button></form></td></tr>
+  {{else}}<tr><td colspan="7" class="muted">Belum ada batas.</td></tr>{{end}}</tbody></table></div>
+  <form class="form inline-form panel-foot" method="post" action="/qos/limits"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <label>Nama<input name="name" required pattern="[a-z][a-z0-9_\-]{0,30}" placeholder="tamu"></label>
+    <label class="grow">Alamat<input name="addresses" required placeholder="10.20.0.0/24" list="objs"></label>
+    <label>Download (Mbit)<input name="download" inputmode="decimal" placeholder="5"></label>
+    <label>Upload (Mbit)<input name="upload" inputmode="decimal" placeholder="2"></label>
+    <label class="check"><input type="checkbox" name="per_host" checked> Per perangkat</label>
+    <button>Simpan</button></form>
+</section>
+<datalist id="objs">{{range .Cfg.Objects}}<option value="{{.Name}}">{{end}}</datalist>
+{{end}}

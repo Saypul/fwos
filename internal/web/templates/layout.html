@@ -34,6 +34,7 @@
     <span class="group">Jaringan</span>
     <a href="/network"{{if eq .Page "network"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#network"/></svg><span>Interface &amp; routing</span></a>
     <a href="/wan"{{if eq .Page "wan"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#wan"/></svg><span>Multi-WAN</span></a>
+    <a href="/qos"{{if eq .Page "qos"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#qos"/></svg><span>QoS</span></a>
     <a href="/wireguard"{{if or (eq .Page "wireguard") (eq .Page "wg_peer")}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#vpn"/></svg><span>VPN WireGuard</span></a>
     <span class="group">Layanan</span>
     <a href="/dhcp"{{if eq .Page "dhcp"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#dhcp"/></svg><span>DHCP</span></a>

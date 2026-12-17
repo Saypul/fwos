@@ -48,6 +48,7 @@ func All(c *config.Config, sec *wireguard.Secrets) (Files, error) {
 	if n := Chrony(c); n != "" {
 		files[NTPConf] = n
 	}
+	files[QoSScript] = QoS(c)
 	nd, err := Networkd(c)
 	if err != nil {
 		return nil, err
@@ -159,6 +160,7 @@ func Nftables(c *config.Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	qosChain, qosForward := qos(c, w)
 	geoChain, geoForward := geoip(c, w)
 	for _, l := range geoForward {
 		w.rule(config.ChainForward, l)
@@ -200,6 +202,7 @@ func Nftables(c *config.Config) (string, error) {
 	b.WriteString(natChains)
 	b.WriteString(svcNat)
 	b.WriteString(geoChain)
+	b.WriteString(qosChain)
 
 	b.WriteString(`	chain input {
 		type filter hook input priority filter; policy drop;
@@ -221,7 +224,7 @@ func Nftables(c *config.Config) (string, error) {
 
 	chain forward {
 		type filter hook forward priority filter; policy drop;
-` + bpFwd + `		ct state established,related accept
+` + bpFwd + qosForward + `		ct state established,related accept
 		ct state invalid drop
 		icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem } accept
 `)

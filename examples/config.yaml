@@ -142,6 +142,12 @@ wan: {}
 # Geo-IP: filter new connections by country (ipdeny.com data). Example:
 #   geoip: { zones: [core], mode: block, countries: [CN, RU, KP] }
 
+# QoS (traffic shaping). Example for a 50/100 Mbit line on "upstream":
+#   qos:
+#     links: [{ interface: upstream, upload_mbit: 45, download_mbit: 90 }]
+#     classes: [{ name: voip, priority: voice, proto: udp, ports: ["5060", "10000-20000"] }]
+#     limits: [{ name: tamu, addresses: [10.20.0.0/24], download_mbit: 5, upload_mbit: 2, per_host: true }]
+
 # Anti-DDoS: per-source limits on traffic arriving from the listed zones.
 # The firewall's own networks, the gateway on those zones, management.allow
 # and ddos.allow are exempt. An empty zones list turns it off.

@@ -106,7 +106,14 @@ func New(a *apply.Applier) (*Server, error) {
 		},
 		"secs": func(n int) string { return (time.Duration(n) * time.Second).String() },
 		"list": func(v ...string) []string { return v },
-		"ms":   func(d time.Duration) string { return fmt.Sprintf("%.1f ms", float64(d.Microseconds())/1000) },
+		"div":  func(a, b uint64) uint64 { return a / max(b, 1) },
+		"index1": func(l []cakeTin, i int) *cakeTin {
+			if i < len(l) {
+				return &l[i]
+			}
+			return nil
+		},
+		"ms": func(d time.Duration) string { return fmt.Sprintf("%.1f ms", float64(d.Microseconds())/1000) },
 		"gwState": func(st wan.State, name string) wan.GatewayState {
 			for _, g := range st.Gateways {
 				if g.Name == name {
@@ -260,6 +267,10 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /users", s.usersPage)
 	authed.HandleFunc("POST /users/add", s.userAdd)
 	authed.HandleFunc("POST /users/{name}/{op}", s.userOp)
+	authed.HandleFunc("GET /qos", s.qosPage)
+	authed.HandleFunc("POST /qos/links", s.qosLink)
+	authed.HandleFunc("POST /qos/classes", s.qosClass)
+	authed.HandleFunc("POST /qos/limits", s.qosLimit)
 	authed.HandleFunc("GET /backup", s.backupPage)
 	authed.HandleFunc("POST /backup/download", s.backupDownload)
 	authed.HandleFunc("POST /backup/restore", s.backupRestore)

@@ -35,6 +35,7 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **Monitoring** | Dashboard, grafik trafik RX/TX per interface (1 jam / 24 jam), viewer log drop real-time dengan filter dan "teratas". |
 | **NAT** | Port forward (DNAT, TCP/UDP, rentang port, batasi sumber, IPv4 & IPv6) dengan rule forward otomatis; source NAT masquerade atau ke alamat tetap. |
 | **Multi-WAN** | Beberapa koneksi internet dengan pemantauan ping per gateway; **failover** otomatis (hitungan detik) atau **load balancing** berbobot; status, latensi, loss dan riwayat kejadian di panel; `fwctl wan`. |
+| **QoS** | Shaping link internet dengan **CAKE** (upload dan download lewat IFB): tanpa bufferbloat, bandwidth adil per perangkat; **prioritas** voice/video/normal/bulk berdasarkan port/alamat (DSCP, juga untuk arah download lewat conntrack); **batas bandwidth** per perangkat atau per grup; statistik per prioritas (byte, drop, delay). |
 | **Geo-IP** | Blokir negara tertentu atau **hanya izinkan** negara tertentu untuk koneksi masuk (opsional juga koneksi keluar); data negara diperbarui otomatis; cek negara sebuah IP; jaringan sendiri dan gateway tidak pernah terblokir. |
 | **DHCP** | Server DHCP per interface (rentang, lama sewa, gateway/DNS/domain/NTP untuk klien), reservasi IP per MAC (juga dari daftar klien), DHCP relay; daftar klien aktif. |
 | **DNS & filter** | Resolver cache untuk klien, record lokal, **filter domain** (termasuk subdomain) dari daftar internet (hosts/adblock) dan daftar manual dengan pengecualian; jawaban ke halaman blokir atau NXDOMAIN; **paksa DNS** (query ke DNS lain dibelokkan, DNS-over-TLS ditolak); statistik query. |
@@ -255,6 +256,15 @@ Menu **Jaringan → Multi-WAN** atau `wan:` di `config.yaml`. Setiap gateway (`i
 
 Monitor berjalan di dalam `fwos-web`. Route cadangan per gateway (metric 100+prioritas) dipasang networkd, jadi bila monitor berhenti internet tetap jalan lewat urutan prioritas. Gateway pertama yang ditambahkan dari panel otomatis mengambil alih route default statis yang ada. Status di panel atau `fwctl wan`. Untuk internet keluar lewat beberapa link biasanya juga perlu source NAT masquerade ke zona link-link itu.
 
+## QoS (traffic shaping)
+
+Menu **Jaringan → QoS** atau `qos:` di `config.yaml`. Memakai fitur kernel (tc, CAKE, IFB, ctinfo), tanpa paket tambahan.
+
+- `links`: interface internet dengan `upload_mbit` dan `download_mbit` (0 = download tidak di-shape). Isi ±90% kecepatan nyata agar antrean ada di firewall (bukan di modem), sehingga latensi tetap rendah saat link penuh. CAKE membagi bandwidth adil per perangkat (juga di balik NAT).
+- `classes`: koneksi yang cocok (`proto`, `ports` tujuan, `src`, `dst`) masuk prioritas `voice`, `video`, `normal` atau `bulk`. Tandanya (DSCP) disimpan juga di conntrack dan dipulihkan untuk paket download sebelum shaper download.
+- `limits`: batas `download_mbit`/`upload_mbit` untuk `addresses`, per perangkat (`per_host: true`) atau bersama; diterapkan dengan policer nftables (kelebihan di-drop, TCP menyesuaikan diri). Laju rata-rata mendekati batas; detik pertama boleh sedikit lebih.
+- Script `tc` (`/etc/fwos/qos.sh`) dijalankan saat Terapkan bila berubah, dan saat boot oleh `fwos-qos.service`.
+
 ## Geo-IP
 
 Menu **Firewall → Geo-IP** atau `geoip:` di `config.yaml`: `zones` (sisi internet), `mode` (`block` atau `allow`), `countries` (kode ISO, mis. `CN`, `RU`), `outbound` (mode block: klien juga tidak bisa menghubungi negara itu), `allow` (pengecualian), `update_hours` (default 168). Data rentang IP per negara diunduh dari ipdeny.com (`geoip.source`/`source6` bisa diganti) dan disimpan, jadi unduhan yang gagal memakai salinan terakhir.
@@ -472,6 +482,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] QoS: CAKE shaping, prioritas trafik, batas bandwidth
 - [x] Beberapa akun admin dengan role dan 2FA (TOTP)
 - [x] Backup/restore terenkripsi dan riwayat versi konfigurasi
 - [x] Notifikasi (email, webhook, Telegram), syslog remote, laporan

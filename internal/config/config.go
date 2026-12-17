@@ -40,7 +40,51 @@ type Config struct {
 	GeoIP      GeoIP       `yaml:"geoip,omitempty"`
 	Notify     Notify      `yaml:"notify,omitempty"`
 	Logging    Logging     `yaml:"logging,omitempty"`
+	QoS        QoS         `yaml:"qos,omitempty"`
 }
+
+// QoS shapes the internet links with CAKE (no bufferbloat, fair sharing
+// per device, four priority tins), classifies traffic into those tins and
+// caps the bandwidth of hosts or groups.
+type QoS struct {
+	Links   []QoSLink  `yaml:"links,omitempty"`
+	Classes []QoSClass `yaml:"classes,omitempty"`
+	Limits  []QoSLimit `yaml:"limits,omitempty"`
+}
+
+// QoSLink shapes one interface a little below the line's real speed.
+type QoSLink struct {
+	Interface    string `yaml:"interface"`
+	UploadMbit   int    `yaml:"upload_mbit"`
+	DownloadMbit int    `yaml:"download_mbit,omitempty"` // 0 = do not shape downloads
+}
+
+// QoSClass puts matching connections into a priority tin.
+type QoSClass struct {
+	Name     string   `yaml:"name"`
+	Priority string   `yaml:"priority"`        // voice | video | normal | bulk
+	Proto    string   `yaml:"proto,omitempty"` // tcp | udp | tcp_udp | any
+	Ports    []string `yaml:"ports,omitempty"` // destination ports
+	Src      []string `yaml:"src,omitempty"`
+	Dst      []string `yaml:"dst,omitempty"`
+	Disabled bool     `yaml:"disabled,omitempty"`
+	Comment  string   `yaml:"comment,omitempty"`
+}
+
+// QoSLimit caps the bandwidth of Addresses, each host on its own
+// (PerHost) or the group together.
+type QoSLimit struct {
+	Name         string   `yaml:"name"`
+	Addresses    []string `yaml:"addresses"`
+	DownloadMbit float64  `yaml:"download_mbit,omitempty"`
+	UploadMbit   float64  `yaml:"upload_mbit,omitempty"`
+	PerHost      bool     `yaml:"per_host,omitempty"`
+	Disabled     bool     `yaml:"disabled,omitempty"`
+}
+
+// QoSPriorities maps the priorities to the DSCP values CAKE's diffserv4
+// tins read (CS1 bulk, best effort, AF41 video, EF voice).
+var QoSPriorities = map[string]int{"bulk": 8, "normal": 0, "video": 34, "voice": 46}
 
 // Notify sends events (gateway down, IDS alerts, attacks, logins, ...) by
 // email, webhook and Telegram. Passwords and tokens are kept outside
@@ -979,6 +1023,7 @@ func (c *Config) Validate() error {
 	c.validateServices(add, zones)
 	c.validateGeoIP(add, zones)
 	c.validateNotify(add)
+	c.validateQoS(add)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
@@ -1842,6 +1887,77 @@ func (c *Config) validateNotify(add func(string, ...any)) {
 		}
 		if !slices.Contains([]string{"all", "firewall", "security"}, l.Filter) {
 			add("%s: filter must be all, firewall or security", where)
+		}
+	}
+}
+
+func (c *Config) validateQoS(add func(string, ...any)) {
+	q := c.QoS
+	seen := map[string]bool{}
+	for _, l := range q.Links {
+		where := "qos link " + l.Interface
+		if c.Iface(l.Interface) == nil {
+			add("%s: unknown interface", where)
+		}
+		if seen[l.Interface] {
+			add("%s: listed twice", where)
+		}
+		seen[l.Interface] = true
+		if l.UploadMbit < 1 || l.UploadMbit > 100000 || l.DownloadMbit < 0 || l.DownloadMbit > 100000 {
+			add("%s: speeds must be 1..100000 Mbit (download 0 = not shaped)", where)
+		}
+	}
+	names := map[string]bool{}
+	for _, k := range q.Classes {
+		where := "qos class " + k.Name
+		if !nameRe.MatchString(k.Name) || names[k.Name] {
+			add("%s: name invalid or duplicated", where)
+		}
+		names[k.Name] = true
+		if _, ok := QoSPriorities[k.Priority]; !ok {
+			add("%s: priority must be voice, video, normal or bulk", where)
+		}
+		switch k.Proto {
+		case "", "any", "tcp", "udp", "tcp_udp":
+		default:
+			add("%s: proto must be tcp, udp, tcp_udp or any", where)
+		}
+		if len(k.Ports) > 0 && (k.Proto == "" || k.Proto == "any") {
+			add("%s: ports need proto tcp, udp or tcp_udp", where)
+		}
+		for _, p := range k.Ports {
+			if err := validPort(p); err != nil {
+				add("%s: port %q: %v", where, p, err)
+			}
+		}
+		if _, err := c.ResolveAddrs(k.Src); err != nil {
+			add("%s: src: %v", where, err)
+		}
+		if _, err := c.ResolveAddrs(k.Dst); err != nil {
+			add("%s: dst: %v", where, err)
+		}
+		if len(k.Ports) == 0 && len(k.Src) == 0 && len(k.Dst) == 0 {
+			add("%s: give ports or addresses to match", where)
+		}
+		if !commentRe.MatchString(k.Comment) {
+			add("%s: comment contains forbidden characters", where)
+		}
+	}
+	lnames := map[string]bool{}
+	for _, l := range q.Limits {
+		where := "qos limit " + l.Name
+		if !nameRe.MatchString(l.Name) || lnames[l.Name] {
+			add("%s: name invalid or duplicated", where)
+		}
+		lnames[l.Name] = true
+		if len(l.Addresses) == 0 {
+			add("%s: no addresses", where)
+		}
+		if _, err := c.ResolveAddrs(l.Addresses); err != nil {
+			add("%s: %v", where, err)
+		}
+		if l.DownloadMbit < 0 || l.UploadMbit < 0 || (l.DownloadMbit == 0 && l.UploadMbit == 0) || l.DownloadMbit > 100000 || l.UploadMbit > 100000 {
+			add("%s: set download and/or upload (Mbit, up to 100000)", where)
 		}
 	}
 }

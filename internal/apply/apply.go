@@ -32,6 +32,8 @@ const (
 	dnsUnit      = "fwos-dns"
 	ntpConf      = "etc/chrony/conf.d/fwos.conf"
 	ntpUnit      = "chrony"
+	qosScript    = "etc/fwos/qos.sh"
+	qosUnit      = "fwos-qos"
 )
 
 type Applier struct {
@@ -67,7 +69,7 @@ func (a *Applier) pendingPath() string   { return a.p("etc/fwos/rollback/pending
 
 // installed lists the system files fwos owns, relative to Root.
 func (a *Applier) installed() ([]string, error) {
-	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf}
+	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf, qosScript}
 	nd, err := filepath.Glob(a.p("etc/systemd/network/" + render.NetworkdPrefix + "*"))
 	if err != nil {
 		return nil, err
@@ -97,6 +99,8 @@ func target(name string) string {
 		return dnsConf
 	case name == render.NTPConf:
 		return ntpConf
+	case name == render.QoSScript:
+		return qosScript
 	case strings.HasPrefix(name, "networkd/"):
 		return "etc/systemd/network/" + strings.TrimPrefix(name, "networkd/")
 	}
@@ -160,6 +164,7 @@ func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string
 	prevIDS := a.idsState()
 	prevDNS, _ := os.ReadFile(a.p(dnsConf))
 	prevNTP, _ := os.ReadFile(a.p(ntpConf))
+	prevQoS, _ := os.ReadFile(a.p(qosScript))
 	if err := a.install(files); err != nil {
 		a.restoreAndActivate()
 		return fmt.Errorf("install failed, previous state restored: %w", err)
@@ -167,7 +172,7 @@ func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string
 	if err := c.Save(a.RunningPath()); err != nil {
 		return err
 	}
-	if err := a.activate(string(prevWG), prevIDS, string(prevDNS), string(prevNTP)); err != nil {
+	if err := a.activate(string(prevWG), prevIDS, string(prevDNS), string(prevNTP), string(prevQoS)); err != nil {
 		a.restoreAndActivate()
 		return fmt.Errorf("activation failed, previous state restored: %w", err)
 	}
@@ -311,7 +316,7 @@ func (a *Applier) restoreFiles() error {
 // attempting activation even if restoring a file failed.
 func (a *Applier) restoreAndActivate() error {
 	err := a.restoreFiles()
-	if aerr := a.activate("", "", "", "\x00"); err == nil {
+	if aerr := a.activate("", "", "", "\x00", "\x00"); err == nil {
 		err = aerr
 	}
 	return err
@@ -338,7 +343,7 @@ func (a *Applier) WGStore() wireguard.Store { return wireguard.Store{Dir: a.p("e
 
 // activate loads everything that was installed. prevWG / prevIDS describe
 // the state before this change ("" forces a restart).
-func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP string) error {
+func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP, prevQoS string) error {
 	nft := a.p("etc/fwos/nftables.nft")
 	if _, err := os.Stat(nft); err == nil {
 		if err := a.Run("nft", "-f", nft); err != nil {
@@ -364,6 +369,9 @@ func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP string) error {
 		return err
 	}
 	if err := a.activateNTP(prevNTP); err != nil {
+		return err
+	}
+	if err := a.activateQoS(prevQoS); err != nil {
 		return err
 	}
 	return a.activateIDS(prevIDS)
@@ -524,4 +532,25 @@ func yamlOf(c *config.Config) ([]byte, error) {
 		return nil, err
 	}
 	return os.ReadFile(tmp.Name())
+}
+
+// activateQoS runs the tc script when it changed (it briefly resets the
+// queues of every interface) and keeps fwos-qos.service, which runs it at
+// boot, enabled only while some link is shaped.
+func (a *Applier) activateQoS(prev string) error {
+	cur, err := os.ReadFile(a.p(qosScript))
+	if err != nil {
+		return nil
+	}
+	if string(cur) == prev {
+		return nil
+	}
+	if err := a.Run("sh", a.p(qosScript)); err != nil {
+		return fmt.Errorf("QoS (tc): %w", err)
+	}
+	if strings.Contains(string(cur), " cake ") {
+		return a.Run("systemctl", "enable", qosUnit)
+	}
+	a.Run("systemctl", "disable", qosUnit)
+	return nil
 }
