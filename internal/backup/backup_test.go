@@ -27,6 +27,7 @@ func TestRoundTrip(t *testing.T) {
 	write(t, src, "config.yaml", validCfg)
 	write(t, src, "running.yaml", strings.Replace(validCfg, "bentara", "lama", 1))
 	write(t, src, "admin.pass", "hash")
+	write(t, src, "users.json", `[{"name":"admin"}]`)
 	write(t, src, "wireguard/server.key", "KEY")
 	write(t, src, "notify-secrets.json", `{"smtp_password":"x"}`)
 	write(t, src, "blocklist/cache/feed.txt", "big cache") // skipped
@@ -70,6 +71,9 @@ func TestRoundTrip(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dst, "admin.pass")); string(b) != "keep-me" {
 		t.Error("admin password replaced without asking")
+	}
+	if _, err := os.Stat(filepath.Join(dst, "users.json")); err == nil {
+		t.Error("accounts replaced without asking")
 	}
 	if b, _ := os.ReadFile(filepath.Join(dst, "wireguard/server.key")); string(b) != "KEY" {
 		t.Error("keys not restored")

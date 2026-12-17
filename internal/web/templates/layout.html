@@ -19,6 +19,7 @@
   <div class="top-right">
     {{if .Update}}<a class="update-note" href="/system"><span class="dot"></span>Update tersedia: {{.Update}}</a>{{end}}
     {{with .Version}}<span class="ver">v{{.}}</span>{{end}}
+    {{with .User}}<a class="user-chip" href="/account" title="Akun saya"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#user"/></svg><span>{{.}}</span>{{if ne $.Role "admin"}}<span class="role">{{$.Role}}</span>{{end}}</a>{{end}}
     <button type="button" class="icon-btn" data-theme-toggle aria-label="Ganti tema terang/gelap" title="Tema terang/gelap"><svg class="i only-light" aria-hidden="true"><use href="/static/icons.svg#moon"/></svg><svg class="i only-dark" aria-hidden="true"><use href="/static/icons.svg#sun"/></svg></button>
     <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="icon-btn" aria-label="Keluar" title="Keluar"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#logout"/></svg></button></form>
   </div>
@@ -49,9 +50,10 @@
     <span class="group">Sistem</span>
     <a href="/apply"{{if eq .Page "apply"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#changes"/></svg><span>Perubahan</span>{{if .Dirty}}<span class="count">baru</span>{{end}}</a>
     <a href="/config"{{if eq .Page "config"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#config"/></svg><span>config.yaml</span></a>
-    <a href="/backup"{{if eq .Page "backup"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#backup"/></svg><span>Backup &amp; riwayat</span></a>
-    <a href="/notify"{{if eq .Page "notify"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#notify"/></svg><span>Notifikasi &amp; log</span></a>
-    <a href="/system"{{if eq .Page "system"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#update"/></svg><span>Update</span>{{if .Update}}<span class="count">1</span>{{end}}</a>
+    {{if eq .Role "admin"}}<a href="/users"{{if eq .Page "users"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#users"/></svg><span>Pengguna</span></a>{{end}}
+    {{if eq .Role "admin"}}<a href="/backup"{{if eq .Page "backup"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#backup"/></svg><span>Backup &amp; riwayat</span></a>{{end}}
+    {{if eq .Role "admin"}}<a href="/notify"{{if eq .Page "notify"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#notify"/></svg><span>Notifikasi &amp; log</span></a>{{end}}
+    {{if eq .Role "admin"}}<a href="/system"{{if eq .Page "system"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#update"/></svg><span>Update</span>{{if .Update}}<span class="count">1</span>{{end}}</a>{{end}}
   </nav>
 </aside>
 {{end}}

@@ -1,0 +1,61 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}{{$u := $d.Account}}
+<div class="page-head">
+  <div>
+    <h1>Akun saya</h1>
+    <p class="muted"><b>{{$u.Name}}</b> · role {{$u.Role}}{{if not $u.LastLogin.IsZero}} · login terakhir {{when $u.LastLogin}} dari {{$u.LastIP}}{{end}}</p>
+  </div>
+  {{if $u.Has2FA}}<span class="state ok"><span class="dot"></span>2FA aktif</span>{{else}}<span class="state warn"><span class="dot"></span>2FA belum aktif</span>{{end}}
+</div>
+
+<section class="panel" id="2fa">
+  <div class="panel-head"><h2 class="panel-title">Verifikasi dua langkah (2FA)</h2></div>
+  <div class="panel-body">
+  {{with $d.NewCodes}}
+    <p><b>Kode pemulihan</b> (masing-masing sekali pakai; simpan di tempat aman, halaman ini tidak menampilkannya lagi):</p>
+    <div class="codes">{{range .}}<code>{{.}}</code>{{end}}</div>
+  {{end}}
+  {{if $d.Pending}}
+    <div class="qr-box">
+      {{$d.QR}}
+      <div>
+        <p>1. Pindai QR ini dengan aplikasi autentikator (Google Authenticator, Microsoft Authenticator, Aegis, 1Password…), atau masukkan kunci ini secara manual:</p>
+        <p><code>{{$d.Pending}}</code></p>
+        <p>2. Masukkan 6 angka yang muncul di aplikasi:</p>
+        <form class="form inline-form" method="post" action="/account/2fa/confirm">
+          <input type="hidden" name="csrf" value="{{$csrf}}">
+          <label>Kode<input name="code" required autocomplete="one-time-code" inputmode="numeric" maxlength="6" autofocus></label>
+          <button>Aktifkan 2FA</button>
+        </form>
+      </div>
+    </div>
+  {{else if $u.Has2FA}}
+    <p>Login akun ini butuh kode dari aplikasi autentikator. Sisa kode pemulihan: <b>{{$d.Recovery}}</b>.</p>
+    <div class="split even">
+      <form class="form" method="post" action="/account/2fa/recovery"><input type="hidden" name="csrf" value="{{$csrf}}">
+        <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+        <div class="row"><button class="ghost">Buat kode pemulihan baru</button></div></form>
+      <form class="form" method="post" action="/account/2fa/disable" data-confirm="Matikan 2FA untuk akun ini?"><input type="hidden" name="csrf" value="{{$csrf}}">
+        <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+        <div class="row"><button class="ghost danger">Matikan 2FA</button></div></form>
+    </div>
+  {{else}}
+    <p>{{if $d.MustSetup}}<b>Diwajibkan:</b> akun panel harus memakai 2FA sebelum bisa membuka halaman lain.{{else}}Lindungi akun dengan kode dari aplikasi di HP, selain password.{{end}}</p>
+    <form method="post" action="/account/2fa/start"><input type="hidden" name="csrf" value="{{$csrf}}"><button>Atur 2FA</button></form>
+  {{end}}
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Ganti password</h2></div>
+  <form class="form panel-body" method="post" action="/account/password">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <label>Password sekarang<input name="current" type="password" required autocomplete="current-password"></label>
+      <label>Password baru <small class="muted">minimal 10 karakter</small><input name="new" type="password" required minlength="10" autocomplete="new-password"></label>
+      <label>Ulangi password baru<input name="again" type="password" required minlength="10" autocomplete="new-password"></label>
+    </div>
+    <div class="row"><button>Ganti password</button></div>
+  </form>
+</section>
+{{end}}

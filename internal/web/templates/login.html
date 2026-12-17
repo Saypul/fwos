@@ -19,15 +19,27 @@
   </section>
   <section class="login-form">
     <button type="button" class="icon-btn theme-corner" data-theme-toggle aria-label="Ganti tema terang/gelap" title="Tema terang/gelap"><svg class="i only-light" aria-hidden="true"><use href="/static/icons.svg#moon"/></svg><svg class="i only-dark" aria-hidden="true"><use href="/static/icons.svg#sun"/></svg></button>
+    {{if and .Data .Data.Step2}}
+    <form method="post" action="/login/2fa">
+      <h1>Verifikasi dua langkah</h1>
+      <p class="muted">Masukkan 6 angka dari aplikasi autentikator (Google Authenticator, Microsoft Authenticator, Aegis…), atau salah satu kode pemulihan.</p>
+      {{if .Err}}<p class="flash err" role="alert">{{.Err}}</p>{{end}}
+      <label>Kode<input name="code" autofocus required autocomplete="one-time-code" inputmode="numeric" maxlength="9" placeholder="123456"></label>
+      <button class="btn-block">Verifikasi</button>
+      <p class="muted small"><a href="/login">Kembali</a> · Kehilangan HP dan kode pemulihan? Admin lain bisa mereset 2FA di menu Pengguna, atau jalankan <code>fwctl user reset-2fa &lt;nama&gt;</code> di console.</p>
+    </form>
+    {{else}}
     <form method="post" action="/login">
       <h1>Masuk ke {{brand}}</h1>
-      <p class="muted">Gunakan password admin panel.</p>
+      <p class="muted">Gunakan akun panel Anda.</p>
       {{if .Err}}<p class="flash err" role="alert">{{.Err}}</p>{{end}}
       {{if .Msg}}<p class="flash ok" role="status">{{.Msg}}</p>{{end}}
-      <label>Password admin<input type="password" name="password" autofocus required autocomplete="current-password"></label>
+      <label>Nama pengguna<input name="user" value="admin" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+      <label>Password<input type="password" name="password" autofocus required autocomplete="current-password"></label>
       <button class="btn-block">Masuk</button>
-      <p class="muted small">Panel hanya bisa dibuka dari jaringan manajemen yang diizinkan. Lupa password? Jalankan <code>fwctl passwd</code> di console.</p>
+      <p class="muted small">Panel hanya bisa dibuka dari jaringan manajemen yang diizinkan. Lupa password? Jalankan <code>fwctl passwd</code> (akun admin) atau <code>fwctl passwd -u &lt;nama&gt;</code> di console.</p>
     </form>
+    {{end}}
     <p class="login-foot">{{brand}}{{with .Version}} {{.}}{{end}}</p>
   </section>
 </div>

@@ -76,7 +76,7 @@ func TestNotifyAndReport(t *testing.T) {
 		t.Errorf("webhook got:\n%s", got)
 	}
 	page = body(t)(cl.Get(ts.URL + "/notify"))
-	for _, want := range []string{"Login panel gagal", "Admin login ke panel", "Konfigurasi diterapkan", "10.0.0.50:514", "tersimpan; kosongkan"} {
+	for _, want := range []string{"Login panel gagal", "Login panel: admin", "Konfigurasi diterapkan", "10.0.0.50:514", "tersimpan; kosongkan"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("notify page lacks %q", want)
 		}

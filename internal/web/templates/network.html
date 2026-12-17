@@ -102,6 +102,7 @@
   <label class="grow">Boleh akses panel &amp; SSH dari <small class="muted">CIDR, pisahkan dengan koma</small><input name="allow" value="{{join .Cfg.Management.Allow ", "}}" required></label>
   <label>Port panel web<input name="web_port" type="number" min="1" max="65535" value="{{.Cfg.Management.WebPort}}"></label>
   <label class="check"><input type="checkbox" name="ssh" {{if .Cfg.Management.SSH}}checked{{end}}> SSH aktif</label>
+  <label class="check"><input type="checkbox" name="require_2fa" {{if .Cfg.Management.Require2FA}}checked{{end}} {{if ne .Role "admin"}}disabled{{end}}> Wajibkan 2FA untuk semua akun panel</label>
   <button>Simpan</button>
 </form>
 <p class="muted">Hati-hati: jika jaringan Anda sendiri tidak tercantum, akses panel terputus setelah Terapkan, lalu dikembalikan otomatis karena tidak dikonfirmasi.</p>

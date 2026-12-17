@@ -34,6 +34,7 @@ import (
 	"fwos/internal/notify"
 	"fwos/internal/render"
 	"fwos/internal/syslogfwd"
+	"fwos/internal/users"
 	"fwos/internal/wan"
 )
 
@@ -76,7 +77,7 @@ type Server struct {
 }
 
 func New(a *apply.Applier) (*Server, error) {
-	s := &Server{a: a, auth: newAuth(filepath.Join(a.StateDir(), "admin.pass")), pages: map[string]*template.Template{}, journal: journalctl}
+	s := &Server{a: a, auth: newAuth(users.New(a.StateDir())), pages: map[string]*template.Template{}, journal: journalctl}
 	s.traffic = newSampler(s.activeDevices, filepath.Join(a.StateDir(), "traffic.json"))
 	s.bl = blocklist.New(filepath.Join(a.StateDir(), "blocklist"))
 	s.ids = ids.New(a.StateDir())
@@ -179,6 +180,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(staticFS())))
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.loginPost)
+	mux.HandleFunc("GET /login/2fa", s.login2FAPage)
+	mux.HandleFunc("POST /login/2fa", s.login2FAPost)
 
 	authed := http.NewServeMux()
 	authed.HandleFunc("GET /{$}", s.dashboard)
@@ -251,6 +254,12 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /geoip", s.geoPage)
 	authed.HandleFunc("POST /geoip/settings", s.geoSettings)
 	authed.HandleFunc("POST /geoip/update", s.geoUpdate)
+	authed.HandleFunc("GET /account", s.accountPage)
+	authed.HandleFunc("POST /account/password", s.accountPassword)
+	authed.HandleFunc("POST /account/2fa/{op}", s.account2FA)
+	authed.HandleFunc("GET /users", s.usersPage)
+	authed.HandleFunc("POST /users/add", s.userAdd)
+	authed.HandleFunc("POST /users/{name}/{op}", s.userOp)
 	authed.HandleFunc("GET /backup", s.backupPage)
 	authed.HandleFunc("POST /backup/download", s.backupDownload)
 	authed.HandleFunc("POST /backup/restore", s.backupRestore)
@@ -304,7 +313,20 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 			http.Error(w, "invalid CSRF token", http.StatusForbidden)
 			return
 		}
-		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, sess.csrf)))
+		account := r.URL.Path == "/account" || strings.HasPrefix(r.URL.Path, "/account/") || r.URL.Path == "/logout"
+		if sess.setup2FA && !account {
+			redirect(w, r, "/account", "err", "Aktifkan verifikasi dua langkah (2FA) dulu: diwajibkan untuk semua akun.")
+			return
+		}
+		if !allowed(sess.role, r.Method, r.URL.Path) {
+			if r.Method == http.MethodGet {
+				http.Error(w, "Akun "+sess.user+" ("+sess.role+") tidak boleh membuka halaman ini.", http.StatusForbidden)
+				return
+			}
+			redirect(w, r, backTo(r, refererPath(r)), "err", "Akun "+sess.user+" ("+sess.role+") hanya boleh melihat, tidak mengubah.")
+			return
+		}
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, sess)))
 	})
 }
 
@@ -318,13 +340,18 @@ type page struct {
 	Back     string // current page, where apply/confirm return to
 	Version  string
 	Update   string // newer release available
+	User     string // signed-in account
+	Role     string
 	Msg, Err string
 	Cfg      *config.Config
 	Data     any
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, c *config.Config, data any) {
-	csrf, _ := r.Context().Value(ctxKey{}).(string)
+	var csrf, user, role string
+	if sess, ok := r.Context().Value(ctxKey{}).(*session); ok {
+		csrf, user, role = sess.csrf, sess.user, sess.role
+	}
 	p := page{Page: name, CSRF: csrf, Cfg: c, Data: data,
 		Msg: r.URL.Query().Get("msg"), Err: r.URL.Query().Get("err")}
 	if c != nil {
@@ -333,6 +360,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, c *
 	p.Deadline, p.Pending = s.a.Pending()
 	p.Dirty = s.dirty()
 	p.Back, p.Version, p.Update = r.URL.Path, s.Version, s.latestUpdate()
+	p.User, p.Role = user, role
 	// Render to a buffer: a template error must not leave half a page.
 	var buf bytes.Buffer
 	if err := s.pages[name].Execute(&buf, p); err != nil {
@@ -426,20 +454,79 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "login", c, nil)
 }
 
+func (s *Server) require2FA() bool {
+	c, err := s.running()
+	return err == nil && c.Management.Require2FA
+}
+
+func (s *Server) setSession(w http.ResponseWriter, t string) {
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: t, Path: "/", HttpOnly: true, Secure: true,
+		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+}
+
 func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
-	t, err := s.auth.login(r, r.PostFormValue("password"))
+	name := strings.ToLower(strings.TrimSpace(r.PostFormValue("user")))
+	if name == "" {
+		name = "admin"
+	}
+	t, needs2FA, err := s.auth.login(r, name, r.PostFormValue("password"), s.require2FA())
 	if err != nil {
 		if err == errLocked {
-			s.emit("login", "critical", "lock:"+clientIP(r), "Login panel dikunci", "Terlalu banyak password salah dari "+clientIP(r)+".")
+			s.emit("login", "critical", "lock:"+clientIP(r), "Login panel dikunci", "Terlalu banyak percobaan gagal untuk "+name+" dari "+clientIP(r)+".")
 		} else {
-			s.emit("login", "warning", "fail:"+clientIP(r), "Login panel gagal", "Password salah dari "+clientIP(r)+".")
+			s.emit("login", "warning", "fail:"+clientIP(r), "Login panel gagal", "Akun "+name+", password salah, dari "+clientIP(r)+".")
 		}
 		redirect(w, r, "/login", "err", err.Error())
 		return
 	}
-	s.emit("login", "info", "ok:"+clientIP(r), "Admin login ke panel", "Dari "+clientIP(r)+".")
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: t, Path: "/", HttpOnly: true, Secure: true,
-		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+	if needs2FA {
+		http.SetCookie(w, &http.Cookie{Name: mfaCookie, Value: t, Path: "/login", HttpOnly: true, Secure: true,
+			SameSite: http.SameSiteStrictMode, MaxAge: int(mfaTTL.Seconds())})
+		http.Redirect(w, r, "/login/2fa", http.StatusSeeOther)
+		return
+	}
+	s.emit("login", "info", "ok:"+name+clientIP(r), "Login panel: "+name, "Dari "+clientIP(r)+".")
+	s.setSession(w, t)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) login2FAPage(w http.ResponseWriter, r *http.Request) {
+	if _, err := r.Cookie(mfaCookie); err != nil {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	c, _ := s.running()
+	s.render(w, r, "login", c, map[string]any{"Step2": true})
+}
+
+func (s *Server) login2FAPost(w http.ResponseWriter, r *http.Request) {
+	ck, err := r.Cookie(mfaCookie)
+	if err != nil {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	t, recovery, err := s.auth.verify2FA(r, ck.Value, r.PostFormValue("code"), s.require2FA())
+	if err != nil {
+		s.emit("login", "warning", "2fa:"+clientIP(r), "Kode 2FA salah", "Dari "+clientIP(r)+".")
+		to := "/login/2fa"
+		if !strings.Contains(err.Error(), "kode") {
+			to = "/login"
+		}
+		redirect(w, r, to, "err", err.Error())
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: mfaCookie, Value: "", Path: "/login", MaxAge: -1})
+	s.setSession(w, t)
+	sess := s.auth.sessionByToken(t)
+	text := "Dari " + clientIP(r) + ", dengan 2FA."
+	if recovery {
+		text = "Dari " + clientIP(r) + ", memakai kode pemulihan."
+	}
+	s.emit("login", "info", "ok:"+sess.user+clientIP(r), "Login panel: "+sess.user, text)
+	if recovery {
+		redirect(w, r, "/account", "msg", "Masuk dengan kode pemulihan. Sisa kodenya berkurang satu; buat kode baru bila perlu.")
+		return
+	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
@@ -611,7 +698,7 @@ func (s *Server) applyPost(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	c, err := s.load()
 	if err == nil {
-		err = s.bl.Preserve(func() error { return s.a.ApplyNote(c, time.Duration(secs)*time.Second, "panel "+clientIP(r)) })
+		err = s.bl.Preserve(func() error { return s.a.ApplyNote(c, time.Duration(secs)*time.Second, "panel "+who(r)) })
 	}
 	s.mu.Unlock()
 	if err != nil {
@@ -663,4 +750,26 @@ func humanUptime(d time.Duration) string {
 		return fmt.Sprintf("%d jam %d menit", hours, mins)
 	}
 	return fmt.Sprintf("%d menit", mins)
+}
+
+// refererPath is the local path of the Referer header, or "/".
+func refererPath(r *http.Request) string {
+	if u, err := url.Parse(r.Referer()); err == nil && strings.HasPrefix(u.Path, "/") && !strings.HasPrefix(u.Path, "//") {
+		return u.Path
+	}
+	return "/"
+}
+
+// sessionOf returns the signed-in session of a request.
+func sessionOf(r *http.Request) *session {
+	s, _ := r.Context().Value(ctxKey{}).(*session)
+	return s
+}
+
+// who names the account and address behind a request, for history notes.
+func who(r *http.Request) string {
+	if s := sessionOf(r); s != nil {
+		return s.user + "@" + clientIP(r)
+	}
+	return clientIP(r)
 }

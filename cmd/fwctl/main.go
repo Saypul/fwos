@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"fwos/internal/render"
 	"fwos/internal/setup"
 	"fwos/internal/update"
+	"fwos/internal/users"
 	"fwos/internal/wan"
 	"fwos/internal/web"
 )
@@ -43,7 +45,9 @@ const usage = `fwctl - Bentara OS (fwos) firewall control
   fwctl confirm                   keep the last apply
   fwctl rollback                  return to the last confirmed state
   fwctl status                    show pending/dirty state
-  fwctl passwd                    set the web UI admin password
+  fwctl passwd [-u name]          set a panel account's password (default admin)
+  fwctl user list|add <name> <role>|del <name>|role <name> <role>|reset-2fa <name>
+                                  panel accounts (roles: admin, operator, viewer)
   fwctl serve                     run the web UI
   fwctl setup                     first-boot console wizard (run by fwos-setup.service)
   fwctl init [-allow cidr,...]    write config.yaml from the installer's network (run by the ISO installer)
@@ -84,6 +88,7 @@ func main() {
 	force := fs.Bool("force", false, "reinstall even if the release is not newer (update)")
 	setToken := fs.Bool("set-token", false, "store a GitHub token in /etc/fwos/github-token (update)")
 	encrypt := fs.Bool("password", false, "encrypt the backup with a password (backup)")
+	userName := fs.String("u", "admin", "account (passwd)")
 	withPass := fs.Bool("with-password", false, "also restore the panel password (restore)")
 	allow := fs.String("allow", "", "networks allowed to reach SSH and the web UI (init; default: the management subnet)")
 	fs.Parse(args)
@@ -130,7 +135,7 @@ func main() {
 			fmt.Println("no pending apply")
 		}
 	case "passwd":
-		err = passwd(filepath.Join(a.StateDir(), "admin.pass"))
+		err = passwd(users.New(a.StateDir()), *userName)
 	case "blocklist":
 		err = blocklistCmd(a, bl, fs.Args())
 	case "setup":
@@ -151,6 +156,8 @@ func main() {
 		}
 		m := wan.New(func() (*config.Config, error) { return config.Load(path) }, state)
 		m.Loop(context.Background())
+	case "user":
+		err = userCmd(users.New(a.StateDir()), fs.Args())
 	case "backup":
 		err = backupCmd(a, *outDir, *encrypt)
 	case "restore":
@@ -331,34 +338,76 @@ func readSecret(prompt string) (string, error) {
 	return strings.TrimRight(line, "\r\n"), nil
 }
 
-func passwd(path string) error {
-	read := readSecret
-	p1, err := read("New password: ")
+func readNewPassword() (string, error) {
+	p1, err := readSecret("New password: ")
 	if err != nil {
-		return err
+		return "", err
 	}
-	if len(p1) < 10 {
-		return fmt.Errorf("password must be at least 10 characters")
+	if len(p1) < users.MinPassword {
+		return "", fmt.Errorf("password must be at least %d characters", users.MinPassword)
 	}
-	p2, err := read("Repeat: ")
+	p2, err := readSecret("Repeat: ")
 	if err != nil {
-		return err
+		return "", err
 	}
 	if p1 != p2 {
-		return fmt.Errorf("passwords do not match")
+		return "", fmt.Errorf("passwords do not match")
 	}
-	h, err := web.HashPassword(p1)
+	return p1, nil
+}
+
+func passwd(st *users.Store, name string) error {
+	pw, err := readNewPassword()
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := st.SetPassword(name, pw); err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, []byte(h+"\n"), 0o600); err != nil {
-		return err
-	}
-	fmt.Println("password updated")
+	fmt.Println("password updated for", name)
 	return nil
+}
+
+func userCmd(st *users.Store, args []string) error {
+	if len(args) == 0 || args[0] == "list" {
+		for _, u := range st.List() {
+			twofa := "-"
+			if u.Has2FA() {
+				twofa = "2fa"
+			}
+			last := "never"
+			if !u.LastLogin.IsZero() {
+				last = u.LastLogin.Local().Format("2006-01-02 15:04") + " " + u.LastIP
+			}
+			fmt.Printf("%-16s %-9s %-4s %s\n", u.Name, u.Role, twofa, last)
+		}
+		return nil
+	}
+	need := map[string]int{"add": 3, "del": 2, "role": 3, "reset-2fa": 2}[args[0]]
+	if need == 0 || len(args) != need {
+		return fmt.Errorf("usage: fwctl user list|add <name> <role>|del <name>|role <name> <role>|reset-2fa <name>")
+	}
+	switch args[0] {
+	case "add":
+		pw, err := readNewPassword()
+		if err != nil {
+			return err
+		}
+		return st.Add(args[1], args[2], pw)
+	case "del":
+		return st.Delete(args[1])
+	case "role":
+		if !slices.Contains(users.Roles, args[2]) {
+			return fmt.Errorf("role must be one of %v", users.Roles)
+		}
+		return st.Update(args[1], func(u *users.User) error { u.Role = args[2]; return nil })
+	default:
+		if err := st.Update(args[1], func(u *users.User) error { u.TOTP, u.Recovery, u.TOTPLast = "", nil, 0; return nil }); err != nil {
+			return err
+		}
+		fmt.Println("second factor removed; the account sets it up again after signing in")
+		return nil
+	}
 }
 
 func blocklistCmd(a *apply.Applier, bl *blocklist.Manager, args []string) error {

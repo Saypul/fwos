@@ -61,6 +61,10 @@ func (s *Server) managementSave(w http.ResponseWriter, r *http.Request) {
 		c.Management.Allow = fields(r.PostFormValue("allow"))
 		c.Management.SSH = checked(r, "ssh")
 		c.Management.WebPort = port
+		// Only admins decide whether accounts need a second factor.
+		if sess := sessionOf(r); sess != nil && sess.role == "admin" {
+			c.Management.Require2FA = checked(r, "require_2fa")
+		}
 		return nil
 	})
 }

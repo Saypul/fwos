@@ -463,6 +463,8 @@ type Management struct {
 	Allow   []string `yaml:"allow"`
 	SSH     bool     `yaml:"ssh"`
 	WebPort int      `yaml:"web_port"`
+	// Require2FA makes every panel account set up a second factor.
+	Require2FA bool `yaml:"require_2fa,omitempty"`
 }
 
 type Interface struct {

@@ -201,7 +201,7 @@ func Contents(data []byte, password string) (Manifest, map[string][]byte, error)
 // Restore writes an archive's files back into stateDir. The configuration
 // that was running becomes the candidate (to be applied by the admin), the
 // running state itself is left alone. withPassword controls whether the
-// panel password is replaced too. It returns the restored paths.
+// panel accounts (passwords, second factors) are replaced too. It returns the restored paths.
 func Restore(stateDir string, data []byte, password string, withPassword bool) (Manifest, []string, error) {
 	m, files, err := Contents(data, password)
 	if err != nil {
@@ -251,7 +251,7 @@ func Restore(stateDir string, data []byte, password string, withPassword bool) (
 		switch {
 		case rel == "config.yaml" || rel == "running.yaml" || skipped(rel):
 			continue
-		case rel == "admin.pass" && !withPassword:
+		case (rel == "admin.pass" || rel == "users.json") && !withPassword:
 			continue
 		}
 		if err := write(rel, b, 0o600); err != nil {

@@ -48,7 +48,7 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **Laporan** | Laporan 24 jam / 7 hari / 30 hari: trafik per interface, paket di-drop, Anti-DDoS, blocklist, Geo-IP, alert IDS, sumber & port paling banyak di-drop, DNS, kejadian; cetak/PDF; laporan harian lewat notifikasi. |
 | **Backup & riwayat** | Setiap Terapkan menyimpan versi konfigurasi (100 terakhir, dengan status dan pelaku): bandingkan dengan yang berjalan, unduh, pulihkan. Backup penuh `/etc/fwos` (config, kunci, sertifikat, password, rahasia) dengan enkripsi password (AES-256-GCM); pulihkan dari panel atau `fwctl restore`. |
 | **Update** | `fwctl update`: pasang rilis GitHub terbaru di tempat (checksum diverifikasi), tanpa install ulang dan tanpa menyentuh config. |
-| **Keamanan panel** | HTTPS (sertifikat self-signed otomatis), password PBKDF2, CSRF, lockout login, CSP ketat, secret (kunci WireGuard) di luar `config.yaml`. |
+| **Keamanan panel** | HTTPS (sertifikat self-signed otomatis), **beberapa akun dengan role** (admin, operator, viewer), **2FA TOTP** dengan QR dan kode pemulihan (bisa diwajibkan), password PBKDF2, CSRF, lockout login per IP dan per akun, CSP ketat, secret di luar `config.yaml`. |
 
 ## Konsep dasar
 
@@ -359,6 +359,21 @@ Cara kerja dan pengaman:
 
 Saran: jalankan `mode: ids` beberapa hari, matikan signature yang false positive, baru pindah ke `ips`.
 
+## Akun panel dan 2FA
+
+Menu **Sistem → Pengguna** (admin) dan **Akun saya** (semua akun, lewat nama di kanan atas).
+
+| Role | Boleh |
+|---|---|
+| `admin` | semua, termasuk pengguna, backup/restore, update dan rahasia notifikasi |
+| `operator` | melihat semua dan mengubah/menerapkan konfigurasi, memblokir IP |
+| `viewer` | hanya melihat |
+
+- Instalasi lama: password di `admin.pass` otomatis menjadi akun `admin`.
+- **2FA (TOTP)**: di Akun saya → *Atur 2FA*, pindai QR dengan aplikasi autentikator, masukkan kodenya; 8 kode pemulihan sekali pakai ditampilkan sekali. Login lalu meminta kode 6 angka (kode yang sama tidak bisa dipakai dua kali). `management.require_2fa: true` mewajibkan 2FA: akun tanpa 2FA hanya bisa membuka Akun saya sampai mengaturnya.
+- Lockout: 5 percobaan gagal per IP atau per akun dalam 5 menit. Login, gagal login, perubahan akun dan 2FA tercatat sebagai kejadian (notifikasi).
+- Console: `fwctl passwd [-u nama]`, `fwctl user list|add <nama> <role>|del <nama>|role <nama> <role>|reset-2fa <nama>`.
+
 ## Backup dan riwayat konfigurasi
 
 Menu **Sistem → Backup & riwayat**.
@@ -457,6 +472,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] Beberapa akun admin dengan role dan 2FA (TOTP)
 - [x] Backup/restore terenkripsi dan riwayat versi konfigurasi
 - [x] Notifikasi (email, webhook, Telegram), syslog remote, laporan
 - [x] Geo-IP blocking (blokir / hanya izinkan per negara)

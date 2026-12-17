@@ -5,6 +5,7 @@ import (
 	"fwos/internal/config"
 	"os"
 	"os/exec"
+	"time"
 )
 
 func jsonMarshal(v any) ([]byte, error)   { return json.Marshal(v) }
@@ -16,3 +17,5 @@ func execOutput(name string, args ...string) ([]byte, error) {
 func readFile(path string) ([]byte, error) { return os.ReadFile(path) }
 
 func loadConfig(path string) (*config.Config, error) { return config.Load(path) }
+
+var timeNow = time.Now
