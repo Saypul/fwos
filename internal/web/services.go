@@ -31,6 +31,7 @@ func (s *Server) dnsLoop() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 			if err := s.dnsf.Sync(ctx, c, false); err != nil {
 				log.Printf("dns filter: %v", err)
+				s.emit("lists", "warning", "dnsfilter", "Daftar filter DNS gagal diperbarui", err.Error())
 			}
 			cancel()
 		}

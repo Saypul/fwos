@@ -1,0 +1,65 @@
+{{define "content"}}
+{{$r := .Data}}
+<div class="page-head">
+  <div>
+    <h1>Laporan</h1>
+    <p class="muted">{{$r.Host}} · {{$r.From.Format "02/01/2006 15:04"}} – {{$r.To.Format "02/01/2006 15:04"}}</p>
+  </div>
+  <div class="row no-print">
+    {{range (list "24h" "7d" "30d")}}<a class="btn {{if eq . $r.Period}}{{else}}ghost{{end}}" href="/report?period={{.}}">{{.}}</a>{{end}}
+    <button type="button" class="ghost" data-print>Cetak / PDF</button>
+  </div>
+</div>
+
+<section class="panel">
+  <h2 class="panel-title">Keamanan</h2>
+  <div class="kpis">
+    <div class="kpi"><span class="kpi-label">Di-drop kebijakan</span><b class="kpi-value">{{$r.Drops}}</b><span class="kpi-note">paket tanpa rule yang mengizinkan</span></div>
+    <div class="kpi"><span class="kpi-label">Anti-DDoS</span><b class="kpi-value">{{$r.DDoS}}</b><span class="kpi-note">paket ditahan</span></div>
+    <div class="kpi"><span class="kpi-label">Blocklist &amp; Geo-IP</span><b class="kpi-value">{{$r.Blocklist}}<small>+ {{index $r.Counters "geoip-in"}}</small></b><span class="kpi-note">blocklist + geo masuk</span></div>
+    <div class="kpi"><span class="kpi-label">Alert IDS</span><b class="kpi-value">{{$r.IDS.Total}}</b><span class="kpi-note">{{$r.IDS.High}} tinggi · {{$r.IDS.Blocked}} diblokir</span></div>
+  </div>
+</section>
+
+<div class="split even">
+  <section class="panel"><div class="panel-head"><h2 class="panel-title">Trafik per interface</h2></div>
+    <div class="table-wrap flush"><table><thead><tr><th>Interface</th><th class="num">Masuk</th><th class="num">Keluar</th></tr></thead>
+    <tbody>{{range $r.Traffic}}<tr><td><b>{{.Name}}</b></td><td class="num">{{bytes .Rx}}</td><td class="num">{{bytes .Tx}}</td></tr>{{end}}</tbody></table></div></section>
+  <section class="panel"><div class="panel-head"><h2 class="panel-title">Kejadian</h2><a class="no-print" href="/notify">Notifikasi</a></div>
+    <div class="table-wrap flush"><table><tbody>
+    {{range $k, $n := $r.EventsBy}}<tr><td>{{$k}}</td><td class="num">{{$n}}</td></tr>{{else}}<tr><td class="muted">Tidak ada kejadian.</td></tr>{{end}}</tbody></table></div></section>
+</div>
+
+<div class="split even">
+  <section class="panel"><div class="panel-head"><h2 class="panel-title">Sumber paling banyak di-drop</h2></div>
+    <div class="table-wrap flush"><table><tbody>{{range $r.TopSources}}<tr><td><code>{{.Key}}</code></td><td class="num">{{.N}}</td></tr>{{else}}<tr><td class="muted">Tidak ada (atau log drop kosong).</td></tr>{{end}}</tbody></table></div></section>
+  <section class="panel"><div class="panel-head"><h2 class="panel-title">Port tujuan paling banyak di-drop</h2></div>
+    <div class="table-wrap flush"><table><tbody>{{range $r.TopPorts}}<tr><td><code>{{.Key}}</code></td><td class="num">{{.N}}</td></tr>{{else}}<tr><td class="muted">Tidak ada.</td></tr>{{end}}</tbody></table></div></section>
+</div>
+
+{{if $r.IDS.Total}}
+<div class="split even">
+  <section class="panel"><div class="panel-head"><h2 class="panel-title">Signature IDS teratas</h2></div>
+    <div class="table-wrap flush"><table><tbody>{{range $r.IDS.TopSig}}<tr><td>{{.Key}}</td><td class="num">{{.N}}</td></tr>{{end}}</tbody></table></div></section>
+  <section class="panel"><div class="panel-head"><h2 class="panel-title">Penyerang IDS teratas</h2></div>
+    <div class="table-wrap flush"><table><tbody>{{range $r.IDS.TopSrc}}<tr><td><code>{{.Key}}</code></td><td class="num">{{.N}}</td></tr>{{end}}</tbody></table></div></section>
+</div>
+{{end}}
+
+{{if $r.HasDNS}}
+<div class="split even">
+  <section class="panel"><div class="panel-head"><h2 class="panel-title">DNS: domain diblokir teratas</h2><span class="muted small">{{$r.DNS.Blocked}} dari {{$r.DNS.Queries}} query</span></div>
+    <div class="table-wrap flush"><table><tbody>{{range $r.DNS.TopBl}}<tr><td><code>{{.Key}}</code></td><td class="num">{{.N}}</td></tr>{{else}}<tr><td class="muted">Tidak ada.</td></tr>{{end}}</tbody></table></div></section>
+  <section class="panel"><div class="panel-head"><h2 class="panel-title">DNS: domain teratas</h2></div>
+    <div class="table-wrap flush"><table><tbody>{{range $r.DNS.TopDomains}}<tr><td><code>{{.Key}}</code></td><td class="num">{{.N}}</td></tr>{{else}}<tr><td class="muted">Tidak ada.</td></tr>{{end}}</tbody></table></div></section>
+</div>
+{{end}}
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Daftar kejadian</h2></div>
+  <div class="table-wrap flush"><table><thead><tr><th>Waktu</th><th>Tingkat</th><th>Kejadian</th></tr></thead><tbody>
+  {{range $r.Events}}<tr><td class="nowrap">{{when .Time}}</td><td><span class="pill {{if eq .Level "critical"}}bad{{else if eq .Level "warning"}}warn{{else}}ok{{end}}">{{.Level}}</span></td><td><b>{{.Title}}</b>{{with .Text}} <span class="muted small">{{.}}</span>{{end}}</td></tr>
+  {{else}}<tr><td colspan="3" class="muted">Tidak ada kejadian pada periode ini.</td></tr>{{end}}</tbody></table></div>
+</section>
+<p class="muted small">Total trafik dan counter dikumpulkan tiap 5 menit sejak versi ini terpasang; periode yang lebih tua dari itu belum punya data.</p>
+{{end}}

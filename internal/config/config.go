@@ -38,6 +38,58 @@ type Config struct {
 	DNS        DNS         `yaml:"dns,omitempty"`
 	NTP        NTP         `yaml:"ntp,omitempty"`
 	GeoIP      GeoIP       `yaml:"geoip,omitempty"`
+	Notify     Notify      `yaml:"notify,omitempty"`
+	Logging    Logging     `yaml:"logging,omitempty"`
+}
+
+// Notify sends events (gateway down, IDS alerts, attacks, logins, ...) by
+// email, webhook and Telegram. Passwords and tokens are kept outside
+// config.yaml (/etc/fwos/notify-secrets.json).
+type Notify struct {
+	MinLevel    string         `yaml:"min_level,omitempty"` // info | warning | critical
+	Cooldown    int            `yaml:"cooldown_minutes,omitempty"`
+	Events      []string       `yaml:"events,omitempty"` // empty = all kinds
+	DailyReport bool           `yaml:"daily_report,omitempty"`
+	ReportHour  int            `yaml:"report_hour,omitempty"`
+	Email       NotifyEmail    `yaml:"email,omitempty"`
+	Webhook     NotifyWebhook  `yaml:"webhook,omitempty"`
+	Telegram    NotifyTelegram `yaml:"telegram,omitempty"`
+}
+
+type NotifyEmail struct {
+	Enabled bool     `yaml:"enabled,omitempty"`
+	Server  string   `yaml:"server,omitempty"`
+	Port    int      `yaml:"port,omitempty"`
+	TLS     string   `yaml:"tls,omitempty"` // starttls | tls | none
+	User    string   `yaml:"user,omitempty"`
+	From    string   `yaml:"from,omitempty"`
+	To      []string `yaml:"to,omitempty"`
+}
+
+type NotifyWebhook struct {
+	Enabled bool   `yaml:"enabled,omitempty"`
+	URL     string `yaml:"url,omitempty"`
+}
+
+type NotifyTelegram struct {
+	Enabled bool   `yaml:"enabled,omitempty"`
+	ChatID  string `yaml:"chat_id,omitempty"`
+}
+
+// NotifyKinds are the event kinds, in the order the panel lists them.
+var NotifyKinds = []string{"wan", "ids", "ddos", "login", "config", "update", "system", "lists"}
+
+// Logging forwards the system log to remote syslog servers / SIEMs.
+type Logging struct {
+	Remote []RemoteLog `yaml:"remote,omitempty"`
+}
+
+type RemoteLog struct {
+	Host   string `yaml:"host"`
+	Port   int    `yaml:"port,omitempty"`
+	Proto  string `yaml:"proto,omitempty"`  // udp | tcp | tls
+	Format string `yaml:"format,omitempty"` // rfc5424 | rfc3164
+	Filter string `yaml:"filter,omitempty"` // all | firewall | security
 }
 
 // GeoIP filters new connections by country. "block" drops connections
@@ -558,6 +610,37 @@ func (c *Config) ApplyDefaults() {
 	for i, cc := range g.Countries {
 		g.Countries[i] = strings.ToUpper(strings.TrimSpace(cc))
 	}
+	n := &c.Notify
+	if n.MinLevel == "" {
+		n.MinLevel = "warning"
+	}
+	if n.Cooldown == 0 {
+		n.Cooldown = 15
+	}
+	if n.ReportHour == 0 {
+		n.ReportHour = 7
+	}
+	if n.Email.Port == 0 {
+		n.Email.Port = 587
+	}
+	if n.Email.TLS == "" {
+		n.Email.TLS = "starttls"
+	}
+	for i := range c.Logging.Remote {
+		l := &c.Logging.Remote[i]
+		if l.Proto == "" {
+			l.Proto = "udp"
+		}
+		if l.Port == 0 {
+			l.Port = map[string]int{"udp": 514, "tcp": 514, "tls": 6514}[l.Proto]
+		}
+		if l.Format == "" {
+			l.Format = "rfc5424"
+		}
+		if l.Filter == "" {
+			l.Filter = "firewall"
+		}
+	}
 	if c.WAN.Mode == "" {
 		c.WAN.Mode = "failover"
 	}
@@ -893,6 +976,7 @@ func (c *Config) Validate() error {
 	c.validateWAN(add)
 	c.validateServices(add, zones)
 	c.validateGeoIP(add, zones)
+	c.validateNotify(add)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
@@ -1686,6 +1770,76 @@ func (c *Config) validateGeoIP(add func(string, ...any), zones map[string]bool) 
 	for _, u := range []string{g.Source, g.Source6} {
 		if pu, err := url.Parse(strings.ReplaceAll(u, "%s", "id")); err != nil || pu.Scheme != "https" || strings.Count(u, "%s") != 1 {
 			add("geoip.source %q must be an https:// URL with one %%s for the country code", u)
+		}
+	}
+}
+
+var emailRe = regexp.MustCompile(`^[^@\s"<>]+@[^@\s"<>]+\.[^@\s"<>]+$`)
+
+func (c *Config) validateNotify(add func(string, ...any)) {
+	n := c.Notify
+	if !slices.Contains([]string{"info", "warning", "critical"}, n.MinLevel) {
+		add("notify.min_level must be info, warning or critical")
+	}
+	if n.Cooldown < 1 || n.Cooldown > 24*60 {
+		add("notify.cooldown_minutes must be 1..1440")
+	}
+	if n.ReportHour < 0 || n.ReportHour > 23 {
+		add("notify.report_hour must be 0..23")
+	}
+	for _, k := range n.Events {
+		if !slices.Contains(NotifyKinds, k) {
+			add("notify.events: %q is not one of %v", k, NotifyKinds)
+		}
+	}
+	if e := n.Email; e.Enabled {
+		if e.Server == "" || strings.ContainsAny(e.Server, " /:") {
+			add("notify.email.server must be a host name")
+		}
+		if e.Port < 1 || e.Port > 65535 {
+			add("notify.email.port out of range")
+		}
+		if !slices.Contains([]string{"starttls", "tls", "none"}, e.TLS) {
+			add("notify.email.tls must be starttls, tls or none")
+		}
+		if !emailRe.MatchString(e.From) {
+			add("notify.email.from %q is not an email address", e.From)
+		}
+		if len(e.To) == 0 {
+			add("notify.email.to is empty")
+		}
+		for _, t := range e.To {
+			if !emailRe.MatchString(t) {
+				add("notify.email.to %q is not an email address", t)
+			}
+		}
+	}
+	if w := n.Webhook; w.Enabled {
+		if u, err := url.Parse(w.URL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			add("notify.webhook.url must be an http(s):// URL")
+		}
+	}
+	if t := n.Telegram; t.Enabled {
+		if _, err := strconv.ParseInt(t.ChatID, 10, 64); err != nil && !strings.HasPrefix(t.ChatID, "@") {
+			add("notify.telegram.chat_id must be a number (or @channel)")
+		}
+	}
+	for _, l := range c.Logging.Remote {
+		where := "logging.remote " + l.Host
+		if l.Host == "" || strings.ContainsAny(l.Host, " /") {
+			add("%s: host must be a name or address", where)
+		}
+		if l.Port < 1 || l.Port > 65535 {
+			add("%s: port out of range", where)
+		}
+		if !slices.Contains([]string{"udp", "tcp", "tls"}, l.Proto) {
+			add("%s: proto must be udp, tcp or tls", where)
+		}
+		if !slices.Contains([]string{"rfc5424", "rfc3164"}, l.Format) {
+			add("%s: format must be rfc5424 or rfc3164", where)
+		}
+		if !slices.Contains([]string{"all", "firewall", "security"}, l.Filter) {
+			add("%s: filter must be all, firewall or security", where)
 		}
 	}
 }

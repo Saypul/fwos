@@ -19,6 +19,7 @@ func (s *Server) geoLoop() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 			if err := s.geo.Sync(ctx, c, false); err != nil {
 				log.Printf("geoip: %v", err)
+				s.emit("lists", "warning", "geoip", "Data Geo-IP gagal diperbarui", err.Error())
 			}
 			cancel()
 		}

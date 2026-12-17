@@ -187,7 +187,7 @@ meter:-moz-meter-sub-sub-optimum::-moz-meter-bar { background: var(--bad); }
 .split.even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (max-width: 1100px) { .split.even { grid-template-columns: minmax(0, 1fr); } }
 .panel-note { margin: 0; padding: 12px 18px; border-bottom: 1px solid var(--line); font-size: 13px; }
-.form.panel-body { margin: 0; padding: 18px; }
+.form.panel-body, div.panel-body { margin: 0; padding: 18px; }
 .form.panel-foot { margin: 0; padding: 14px 18px 16px; border-top: 1px solid var(--line); background: var(--surface-2); }
 
 /* Stat rows on the other pages use the same hairline grid. */
@@ -384,3 +384,11 @@ body.plain main.blocked-main { flex: 1; display: grid; place-items: start center
 .blocked-facts dd { margin: 0; font-size: 13.5px; overflow-wrap: anywhere; }
 @media (max-width: 600px) { .blocked-card { padding: 22px 18px; } body.plain main.blocked-main { padding: 24px 12px; } .blocked-facts div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
 .card.form + .panel, .card.form + .split { margin-top: 20px; }
+
+/* Printing (Laporan): content only. */
+@media print {
+  .topbar, .side, .banner, .no-print, .flash { display: none !important; }
+  body.app { display: block; background: #fff; }
+  .body main { padding: 0; }
+  .panel, .kpis { break-inside: avoid; }
+}

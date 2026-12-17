@@ -15,6 +15,7 @@ document.querySelectorAll("[data-countdown]").forEach((el) => {
 
 // Copy / download buttons for generated configs.
 document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-print]")) window.print();
   const copy = e.target.closest("[data-copy]");
   if (copy) {
     const text = document.getElementById(copy.dataset.copy).textContent;

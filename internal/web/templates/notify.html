@@ -1,0 +1,94 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}{{$n := .Cfg.Notify}}{{$names := $d.KindNames}}
+<div class="page-head">
+  <div>
+    <h1>Notifikasi &amp; log</h1>
+    <p class="muted">Kirim kejadian penting (gateway putus, serangan, alert IDS, login, perubahan konfigurasi, sistem) lewat email, webhook atau Telegram, dan teruskan log ke server syslog/SIEM. Password SMTP dan token bot disimpan di luar <code>config.yaml</code>.</p>
+  </div>
+  <form method="post" action="/notify/test"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">Kirim tes</button></form>
+</div>
+
+<form class="form" method="post" action="/notify/settings">
+<input type="hidden" name="csrf" value="{{$csrf}}">
+<div class="split even">
+  <section class="panel">
+    <div class="panel-head"><h2 class="panel-title">Aturan</h2></div>
+    <div class="panel-body grid">
+      <label>Tingkat minimum
+        <select name="min_level">
+          <option value="info" {{if eq $n.MinLevel "info"}}selected{{end}}>info (semua)</option>
+          <option value="warning" {{if eq $n.MinLevel "warning"}}selected{{end}}>warning</option>
+          <option value="critical" {{if eq $n.MinLevel "critical"}}selected{{end}}>critical saja</option></select></label>
+      <label>Jeda kejadian yang sama (menit)<input name="cooldown" type="number" min="1" max="1440" value="{{$n.Cooldown}}"></label>
+      <fieldset class="wide"><legend>Jenis kejadian</legend>
+        {{range $d.Kinds}}<label class="check"><input type="checkbox" name="events" value="{{.}}" {{if or (not $n.Events) (has $n.Events .)}}checked{{end}}> {{index $names .}}</label>{{end}}
+      </fieldset>
+      <label class="check"><input type="checkbox" name="daily_report" {{if $n.DailyReport}}checked{{end}}> Kirim laporan harian</label>
+      <label>Jam laporan<input name="report_hour" type="number" min="0" max="23" value="{{$n.ReportHour}}"></label>
+    </div>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h2 class="panel-title">Telegram &amp; webhook</h2></div>
+    <div class="panel-body grid">
+      <label class="check wide"><input type="checkbox" name="telegram" {{if $n.Telegram.Enabled}}checked{{end}}> Telegram</label>
+      <label>Token bot <small class="muted">{{if $d.HasTelegram}}tersimpan; kosongkan untuk tetap{{else}}dari @BotFather{{end}}</small><input name="telegram_token" type="password" autocomplete="off"></label>
+      <label>Chat ID <small class="muted">angka, atau @kanal</small><input name="telegram_chat" value="{{$n.Telegram.ChatID}}"></label>
+      <label class="check wide"><input type="checkbox" name="webhook" {{if $n.Webhook.Enabled}}checked{{end}}> Webhook (POST JSON)</label>
+      <label class="wide">URL webhook <small class="muted">mis. Slack/Discord/Teams relay, n8n, SIEM</small><input name="webhook_url" value="{{$n.Webhook.URL}}" placeholder="https://…"></label>
+    </div>
+  </section>
+</div>
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Email (SMTP)</h2></div>
+  <div class="panel-body grid">
+    <label class="check wide"><input type="checkbox" name="email" {{if $n.Email.Enabled}}checked{{end}}> Email</label>
+    <label>Server SMTP<input name="smtp_server" value="{{$n.Email.Server}}" placeholder="smtp.gmail.com"></label>
+    <label>Port<input name="smtp_port" type="number" value="{{$n.Email.Port}}"></label>
+    <label>Enkripsi<select name="smtp_tls">
+      <option value="starttls" {{if eq $n.Email.TLS "starttls"}}selected{{end}}>STARTTLS (587)</option>
+      <option value="tls" {{if eq $n.Email.TLS "tls"}}selected{{end}}>TLS (465)</option>
+      <option value="none" {{if eq $n.Email.TLS "none"}}selected{{end}}>tanpa enkripsi</option></select></label>
+    <label>User<input name="smtp_user" value="{{$n.Email.User}}" autocomplete="off"></label>
+    <label>Password <small class="muted">{{if $d.HasSMTP}}tersimpan; kosongkan untuk tetap{{else}}mis. app password{{end}}</small><input name="smtp_password" type="password" autocomplete="new-password"></label>
+    <label>Pengirim<input name="smtp_from" value="{{$n.Email.From}}" placeholder="firewall@kantor.id"></label>
+    <label class="wide">Penerima <small class="muted">pisahkan koma</small><input name="smtp_to" value="{{join $n.Email.To ", "}}"></label>
+  </div>
+</section>
+<div class="row"><button>Simpan</button><span class="muted small">Berlaku setelah Terapkan. Tombol <i>Kirim tes</i> memakai pengaturan yang sudah diterapkan.</span></div>
+</form>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Kirim log ke server syslog / SIEM</h2></div>
+  <p class="panel-note muted"><b>firewall</b>: log firewall, IDS, login, layanan jaringan; <b>security</b>: hanya keputusan keamanan (drop, ban, alert, login); <b>all</b>: seluruh journal.</p>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Server</th><th>Protokol</th><th>Format</th><th>Filter</th><th class="num">Terkirim</th><th>Galat</th><th></th></tr></thead>
+  <tbody>
+  {{range $i, $l := .Cfg.Logging.Remote}}{{$k := printf "%s://%s:%d %s %s" $l.Proto $l.Host $l.Port $l.Format $l.Filter}}
+  <tr><td><code>{{$l.Host}}:{{$l.Port}}</code></td><td>{{$l.Proto}}</td><td>{{$l.Format}}</td><td>{{$l.Filter}}</td>
+    {{$st := false}}{{range $d.Syslog}}{{if eq .Target $k}}{{$st = .}}{{end}}{{end}}
+    <td class="num">{{if $st}}{{$st.Sent}}{{else}}-{{end}}</td><td>{{if $st}}{{if $st.Errors}}<span class="badge-err">{{$st.Errors}}: {{$st.Last}}</span>{{else}}<span class="muted">-</span>{{end}}{{end}}</td>
+    <td class="ops"><form method="post" action="/notify/syslog"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="delete" value="{{$i}}"><button class="ghost danger">Hapus</button></form></td></tr>
+  {{else}}<tr><td colspan="7" class="muted">Belum ada server.</td></tr>{{end}}
+  </tbody></table></div>
+  <form class="form inline-form panel-foot" method="post" action="/notify/syslog"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <label class="grow">Server<input name="host" required placeholder="10.0.0.50 atau siem.kantor.id"></label>
+    <label>Port<input name="port" type="number" placeholder="514"></label>
+    <label>Protokol<select name="proto"><option>udp</option><option>tcp</option><option>tls</option></select></label>
+    <label>Format<select name="format"><option>rfc5424</option><option>rfc3164</option></select></label>
+    <label>Filter<select name="filter"><option>firewall</option><option>security</option><option>all</option></select></label>
+    <button>Tambah</button></form>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Riwayat kejadian</h2><a href="/report">Laporan</a></div>
+  <div class="table-wrap flush scroll"><table>
+  <thead><tr><th>Waktu</th><th>Tingkat</th><th>Jenis</th><th>Kejadian</th><th>Terkirim</th></tr></thead>
+  <tbody>
+  {{range $d.History}}
+  <tr><td class="nowrap">{{when .Time}}</td><td><span class="pill {{if eq .Level "critical"}}bad{{else if eq .Level "warning"}}warn{{else}}ok{{end}}">{{.Level}}</span></td>
+    <td>{{or (index $names .Kind) .Kind}}</td><td><b>{{.Title}}</b>{{with .Text}}<div class="muted small">{{.}}</div>{{end}}</td>
+    <td>{{if .Sent}}{{join .Sent ", "}}{{else}}<span class="muted">dicatat</span>{{end}}{{with .Error}} <span class="badge-err">{{.}}</span>{{end}}</td></tr>
+  {{else}}<tr><td colspan="5" class="muted">Belum ada kejadian.</td></tr>{{end}}
+  </tbody></table></div>
+</section>
+{{end}}

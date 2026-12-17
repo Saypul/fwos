@@ -77,6 +77,9 @@ type Monitor struct {
 	Run       func(name string, args ...string) error
 	StatePath string
 	Now       func() time.Time
+	// OnEvent is told about state changes (level "critical" when a
+	// gateway goes down or none is left, "info" otherwise).
+	OnEvent func(level, text string)
 
 	mu    sync.Mutex
 	state State
@@ -207,9 +210,11 @@ func (m *Monitor) Round(ctx context.Context) {
 		case st.Up && st.fails >= w.DownAfter:
 			st.Up, st.Since = false, now
 			m.event(now, "%s DOWN: %d probe ke %s gagal berturut-turut (%s)", g.Name, st.fails, g.Monitor, st.LastError)
+			m.notify("critical", fmt.Sprintf("Gateway %s DOWN (%s tidak merespons: %s)", g.Name, g.Monitor, st.LastError))
 		case !st.Up && st.oks >= 2:
 			st.Up, st.Since = true, now
 			m.event(now, "%s UP lagi (%s)", g.Name, st.RTT.Round(time.Millisecond))
+			m.notify("info", fmt.Sprintf("Gateway %s UP lagi", g.Name))
 		}
 		list = append(list, *st)
 	}
@@ -269,8 +274,12 @@ func (m *Monitor) Round(ctx context.Context) {
 		switch {
 		case route == "":
 			m.event(now, "tidak ada gateway sehat: memakai route cadangan menurut prioritas")
+			m.notify("critical", "Semua gateway internet DOWN")
 		default:
 			m.event(now, "route default lewat %s", route)
+			if prev != "" {
+				m.notify("warning", "Internet sekarang lewat "+route)
+			}
 		}
 	}
 	m.route = route
@@ -316,4 +325,11 @@ func LoadState(path string) (State, error) {
 		return st, err
 	}
 	return st, json.Unmarshal(b, &st)
+}
+
+// notify calls OnEvent outside the lock-sensitive paths' callers' locks.
+func (m *Monitor) notify(level, text string) {
+	if m.OnEvent != nil {
+		go m.OnEvent(level, text)
+	}
 }

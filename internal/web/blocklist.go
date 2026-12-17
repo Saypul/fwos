@@ -43,6 +43,7 @@ func (s *Server) blocklistLoop() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			if err := s.bl.Update(ctx, c.Blocklist.Feeds); err != nil {
 				log.Printf("blocklist update: %v", err)
+				s.emit("lists", "warning", "blocklist", "Feed blocklist gagal diperbarui", err.Error())
 			}
 			cancel()
 		}

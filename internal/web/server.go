@@ -30,7 +30,9 @@ import (
 	"fwos/internal/dnsfilter"
 	"fwos/internal/geoip"
 	"fwos/internal/ids"
+	"fwos/internal/notify"
 	"fwos/internal/render"
+	"fwos/internal/syslogfwd"
 	"fwos/internal/wan"
 )
 
@@ -41,14 +43,20 @@ var assets embed.FS
 const Brand = brand.Name
 
 type Server struct {
-	a     *apply.Applier
-	auth  *auth
-	mu    sync.Mutex // serialises candidate config edits
-	pages map[string]*template.Template
-	wan   *wan.Monitor
-	pkgs  pkgState
-	dnsf  *dnsfilter.Manager
-	geo   *geoip.Manager
+	a      *apply.Applier
+	auth   *auth
+	mu     sync.Mutex // serialises candidate config edits
+	pages  map[string]*template.Template
+	wan    *wan.Monitor
+	pkgs   pkgState
+	dnsf   *dnsfilter.Manager
+	geo    *geoip.Manager
+	notify *notify.Notifier
+	syslog *syslogfwd.Forwarder
+	stats  *dailyStats
+	// kernelLog reads the firewall's kernel log lines since a time
+	// (journalSince; replaced in tests).
+	kernelLog func(since time.Time) []string
 	// unitLog reads a unit's log (journalLines; replaced in tests).
 	unitLog func(unit, since string) []string
 	// blockedTpl is the stand-alone "site blocked" page.
@@ -73,8 +81,14 @@ func New(a *apply.Applier) (*Server, error) {
 	s.ids = ids.New(a.StateDir())
 	s.dnsf = dnsfilter.New(filepath.Join(a.StateDir(), "dns"), func() error { return a.Run("systemctl", "try-restart", "fwos-dns") })
 	s.unitLog = journalLines
+	runningCfg := func() (*config.Config, error) { return config.Load(a.RunningPath()) }
+	s.notify = notify.New(a.StateDir(), runningCfg)
+	s.syslog = syslogfwd.New(runningCfg)
+	s.stats = loadDailyStats(filepath.Join(a.StateDir(), "stats.json"))
+	s.kernelLog = journalSince
 	s.geo = geoip.New(filepath.Join(a.StateDir(), "geoip"), filepath.Join(a.StateDir(), "blocklist"))
 	s.wan = wan.New(func() (*config.Config, error) { return config.Load(a.RunningPath()) }, wan.StatePath)
+	s.wan.OnEvent = func(level, text string) { s.emit("wan", level, "", text, "") }
 	funcs := template.FuncMap{
 		"brand": func() string { return Brand },
 		"bytes": humanBytes,
@@ -89,6 +103,7 @@ func New(a *apply.Applier) (*Server, error) {
 			return t.Local().Format("02/01 15:04")
 		},
 		"secs": func(n int) string { return (time.Duration(n) * time.Second).String() },
+		"list": func(v ...string) []string { return v },
 		"ms":   func(d time.Duration) string { return fmt.Sprintf("%.1f ms", float64(d.Microseconds())/1000) },
 		"gwState": func(st wan.State, name string) wan.GatewayState {
 			for _, g := range st.Gateways {
@@ -134,6 +149,9 @@ func (s *Server) ListenAndServe() error {
 	go s.ensurePackages()
 	go s.dnsLoop()
 	go s.geoLoop()
+	go s.alertLoop()
+	go s.syslogLoop()
+	go s.statsLoop()
 	if s.UpdateRepo != "" {
 		go s.updateLoop()
 	}
@@ -232,6 +250,11 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /geoip", s.geoPage)
 	authed.HandleFunc("POST /geoip/settings", s.geoSettings)
 	authed.HandleFunc("POST /geoip/update", s.geoUpdate)
+	authed.HandleFunc("GET /report", s.reportPage)
+	authed.HandleFunc("GET /notify", s.notifyPage)
+	authed.HandleFunc("POST /notify/settings", s.notifySettings)
+	authed.HandleFunc("POST /notify/test", s.notifyTest)
+	authed.HandleFunc("POST /notify/syslog", s.syslogSave)
 	authed.HandleFunc("GET /ddos", s.ddosPage)
 	authed.HandleFunc("POST /ddos/settings", s.ddosSettings)
 	authed.HandleFunc("POST /ddos/services/add", s.ddosServiceAdd)
@@ -396,9 +419,15 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
 	t, err := s.auth.login(r, r.PostFormValue("password"))
 	if err != nil {
+		if err == errLocked {
+			s.emit("login", "critical", "lock:"+clientIP(r), "Login panel dikunci", "Terlalu banyak password salah dari "+clientIP(r)+".")
+		} else {
+			s.emit("login", "warning", "fail:"+clientIP(r), "Login panel gagal", "Password salah dari "+clientIP(r)+".")
+		}
 		redirect(w, r, "/login", "err", err.Error())
 		return
 	}
+	s.emit("login", "info", "ok:"+clientIP(r), "Admin login ke panel", "Dari "+clientIP(r)+".")
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: t, Path: "/", HttpOnly: true, Secure: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -579,6 +608,7 @@ func (s *Server) applyPost(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, backTo(r, "/apply"), "err", err.Error())
 		return
 	}
+	s.emit("config", "info", "", "Konfigurasi diterapkan", fmt.Sprintf("Menunggu konfirmasi %d detik.", secs))
 	redirect(w, r, backTo(r, "/apply"), "msg", fmt.Sprintf("Diterapkan. Klik Konfirmasi dalam %d detik jika panel masih bisa diakses; kalau tidak, konfigurasi otomatis dikembalikan.", secs))
 }
 
@@ -595,6 +625,7 @@ func (s *Server) rollbackPost(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, backTo(r, "/apply"), "err", err.Error())
 		return
 	}
+	s.emit("config", "warning", "", "Konfigurasi di-rollback", "Dikembalikan ke konfigurasi terakhir yang dikonfirmasi.")
 	redirect(w, r, backTo(r, "/apply"), "msg", "Dikembalikan ke konfigurasi terakhir yang dikonfirmasi.")
 }
 

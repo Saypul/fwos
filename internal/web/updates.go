@@ -38,9 +38,13 @@ func (s *Server) checkUpdate(ctx context.Context) {
 		s.upd.err = err.Error()
 		return
 	}
+	prev := s.upd.latest
 	s.upd.err, s.upd.latest = "", ""
 	if update.Newer(r.Version(), s.Version) {
 		s.upd.latest = r.Version()
+		if prev != s.upd.latest {
+			go s.emit("update", "info", "update:"+r.Version(), "Update tersedia: "+brandName()+" "+r.Version(), "Pasang dari Sistem → Update atau 'fwctl update'.")
+		}
 	}
 }
 
@@ -170,3 +174,5 @@ func (s *Server) packageStatus() (missing []string, installed []string, errText 
 	}
 	return
 }
+
+func brandName() string { return Brand }
