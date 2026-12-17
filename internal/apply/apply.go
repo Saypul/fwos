@@ -34,6 +34,10 @@ const (
 	ntpUnit      = "chrony"
 	qosScript    = "etc/fwos/qos.sh"
 	qosUnit      = "fwos-qos"
+	haConf       = "etc/fwos/keepalived.conf"
+	haUnit       = "fwos-ha"
+	ctdConf      = "etc/fwos/conntrackd.conf"
+	ctdUnit      = "fwos-conntrackd"
 )
 
 type Applier struct {
@@ -69,7 +73,7 @@ func (a *Applier) pendingPath() string   { return a.p("etc/fwos/rollback/pending
 
 // installed lists the system files fwos owns, relative to Root.
 func (a *Applier) installed() ([]string, error) {
-	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf, qosScript}
+	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf, qosScript, haConf, ctdConf}
 	nd, err := filepath.Glob(a.p("etc/systemd/network/" + render.NetworkdPrefix + "*"))
 	if err != nil {
 		return nil, err
@@ -101,6 +105,10 @@ func target(name string) string {
 		return ntpConf
 	case name == render.QoSScript:
 		return qosScript
+	case name == render.KeepalivedConf:
+		return haConf
+	case name == render.ConntrackdConf:
+		return ctdConf
 	case strings.HasPrefix(name, "networkd/"):
 		return "etc/systemd/network/" + strings.TrimPrefix(name, "networkd/")
 	}
@@ -165,6 +173,8 @@ func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string
 	prevDNS, _ := os.ReadFile(a.p(dnsConf))
 	prevNTP, _ := os.ReadFile(a.p(ntpConf))
 	prevQoS, _ := os.ReadFile(a.p(qosScript))
+	prevHA, _ := os.ReadFile(a.p(haConf))
+	prevCtd, _ := os.ReadFile(a.p(ctdConf))
 	if err := a.install(files); err != nil {
 		a.restoreAndActivate()
 		return fmt.Errorf("install failed, previous state restored: %w", err)
@@ -172,7 +182,7 @@ func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string
 	if err := c.Save(a.RunningPath()); err != nil {
 		return err
 	}
-	if err := a.activate(string(prevWG), prevIDS, string(prevDNS), string(prevNTP), string(prevQoS)); err != nil {
+	if err := a.activate(string(prevWG), prevIDS, string(prevDNS), string(prevNTP), string(prevQoS), string(prevHA), string(prevCtd)); err != nil {
 		a.restoreAndActivate()
 		return fmt.Errorf("activation failed, previous state restored: %w", err)
 	}
@@ -274,7 +284,7 @@ func (a *Applier) removeOwned() error {
 		return err
 	}
 	for _, rel := range files {
-		if strings.HasPrefix(rel, "etc/systemd/network/") || rel == wgConf || strings.HasPrefix(rel, "etc/fwos/suricata") || rel == dnsConf || rel == ntpConf {
+		if strings.HasPrefix(rel, "etc/systemd/network/") || rel == wgConf || strings.HasPrefix(rel, "etc/fwos/suricata") || rel == dnsConf || rel == ntpConf || rel == haConf || rel == ctdConf {
 			if err := os.Remove(a.p(rel)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -316,7 +326,7 @@ func (a *Applier) restoreFiles() error {
 // attempting activation even if restoring a file failed.
 func (a *Applier) restoreAndActivate() error {
 	err := a.restoreFiles()
-	if aerr := a.activate("", "", "", "\x00", "\x00"); err == nil {
+	if aerr := a.activate("", "", "", "\x00", "\x00", "", ""); err == nil {
 		err = aerr
 	}
 	return err
@@ -343,7 +353,7 @@ func (a *Applier) WGStore() wireguard.Store { return wireguard.Store{Dir: a.p("e
 
 // activate loads everything that was installed. prevWG / prevIDS describe
 // the state before this change ("" forces a restart).
-func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP, prevQoS string) error {
+func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP, prevQoS, prevHA, prevCtd string) error {
 	nft := a.p("etc/fwos/nftables.nft")
 	if _, err := os.Stat(nft); err == nil {
 		if err := a.Run("nft", "-f", nft); err != nil {
@@ -372,6 +382,12 @@ func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP, prevQoS string) er
 		return err
 	}
 	if err := a.activateQoS(prevQoS); err != nil {
+		return err
+	}
+	if err := a.activateService(ctdConf, ctdUnit, prevCtd, "/usr/sbin/conntrackd", "conntrackd"); err != nil {
+		return err
+	}
+	if err := a.activateService(haConf, haUnit, prevHA, "/usr/sbin/keepalived", "keepalived"); err != nil {
 		return err
 	}
 	return a.activateIDS(prevIDS)
@@ -553,4 +569,27 @@ func (a *Applier) activateQoS(prev string) error {
 	}
 	a.Run("systemctl", "disable", qosUnit)
 	return nil
+}
+
+// activateService runs unit while its config file exists: restarted when
+// the file changed, otherwise reloaded (keepalived re-adds the virtual
+// addresses a networkd reload may have removed), stopped when it went.
+func (a *Applier) activateService(conf, unit, prev, bin, pkg string) error {
+	cur, err := os.ReadFile(a.p(conf))
+	if errors.Is(err, os.ErrNotExist) {
+		if prev != "" {
+			a.Run("systemctl", "disable", "--now", unit)
+		}
+		return nil
+	}
+	if err := a.need(bin, pkg); err != nil {
+		return err
+	}
+	if err := a.Run("systemctl", "enable", unit); err != nil {
+		return err
+	}
+	if string(cur) != prev {
+		return a.Run("systemctl", "restart", unit)
+	}
+	return a.Run("systemctl", "reload-or-restart", unit)
 }

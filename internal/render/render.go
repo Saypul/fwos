@@ -49,6 +49,12 @@ func All(c *config.Config, sec *wireguard.Secrets) (Files, error) {
 		files[NTPConf] = n
 	}
 	files[QoSScript] = QoS(c)
+	if k := Keepalived(c); k != "" {
+		files[KeepalivedConf] = k
+	}
+	if k := Conntrackd(c); k != "" {
+		files[ConntrackdConf] = k
+	}
 	nd, err := Networkd(c)
 	if err != nil {
 		return nil, err
@@ -166,7 +172,7 @@ func Nftables(c *config.Config) (string, error) {
 		w.rule(config.ChainForward, l)
 	}
 	svcInput, svcForward, svcNat := serviceRules(c)
-	for _, l := range svcInput {
+	for _, l := range append(haRules(c), svcInput...) {
 		w.rule(config.ChainInput, l)
 	}
 	for _, l := range svcForward {

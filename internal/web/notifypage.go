@@ -26,7 +26,7 @@ func (s *Server) notifyPage(w http.ResponseWriter, r *http.Request) {
 		"HasTelegram": sec.TelegramToken != "", "Syslog": s.syslog.Status(), "KindNames": kindNames})
 }
 
-var kindNames = map[string]string{"wan": "Gateway internet", "ids": "Alert IDS tinggi", "ddos": "Serangan & ban", "login": "Login panel",
+var kindNames = map[string]string{"wan": "Gateway internet", "ha": "High availability (failover, sinkronisasi)", "ids": "Alert IDS tinggi", "ddos": "Serangan & ban", "login": "Login panel",
 	"config": "Perubahan konfigurasi", "update": "Update tersedia", "system": "Sistem (CPU, memori, disk, interface, laporan harian)",
 	"lists": "Daftar/feed gagal diperbarui", "test": "Tes"}
 

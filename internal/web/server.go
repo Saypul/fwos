@@ -30,6 +30,7 @@ import (
 	"fwos/internal/config"
 	"fwos/internal/dnsfilter"
 	"fwos/internal/geoip"
+	"fwos/internal/hasync"
 	"fwos/internal/ids"
 	"fwos/internal/notify"
 	"fwos/internal/render"
@@ -45,17 +46,20 @@ var assets embed.FS
 const Brand = brand.Name
 
 type Server struct {
-	a      *apply.Applier
-	auth   *auth
-	mu     sync.Mutex // serialises candidate config edits
-	pages  map[string]*template.Template
-	wan    *wan.Monitor
-	pkgs   pkgState
-	dnsf   *dnsfilter.Manager
-	geo    *geoip.Manager
-	notify *notify.Notifier
-	syslog *syslogfwd.Forwarder
-	stats  *dailyStats
+	a           *apply.Applier
+	auth        *auth
+	mu          sync.Mutex // serialises candidate config edits
+	pages       map[string]*template.Template
+	wan         *wan.Monitor
+	pkgs        pkgState
+	hasync      haSyncState
+	haStatePath string
+	haTestPort  int // tests: the peer panel's port
+	dnsf        *dnsfilter.Manager
+	geo         *geoip.Manager
+	notify      *notify.Notifier
+	syslog      *syslogfwd.Forwarder
+	stats       *dailyStats
 	// kernelLog reads the firewall's kernel log lines since a time
 	// (journalSince; replaced in tests).
 	kernelLog func(since time.Time) []string
@@ -83,6 +87,7 @@ func New(a *apply.Applier) (*Server, error) {
 	s.ids = ids.New(a.StateDir())
 	s.dnsf = dnsfilter.New(filepath.Join(a.StateDir(), "dns"), func() error { return a.Run("systemctl", "try-restart", "fwos-dns") })
 	s.unitLog = journalLines
+	s.haStatePath = HAStatePath
 	runningCfg := func() (*config.Config, error) { return config.Load(a.RunningPath()) }
 	s.notify = notify.New(a.StateDir(), runningCfg)
 	s.syslog = syslogfwd.New(runningCfg)
@@ -187,6 +192,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(staticFS())))
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.loginPost)
+	mux.HandleFunc("POST "+hasync.Path, s.haReceive)
 	mux.HandleFunc("GET /login/2fa", s.login2FAPage)
 	mux.HandleFunc("POST /login/2fa", s.login2FAPost)
 
@@ -267,6 +273,9 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /users", s.usersPage)
 	authed.HandleFunc("POST /users/add", s.userAdd)
 	authed.HandleFunc("POST /users/{name}/{op}", s.userOp)
+	authed.HandleFunc("GET /ha", s.haPage)
+	authed.HandleFunc("POST /ha/settings", s.haSettings)
+	authed.HandleFunc("POST /ha/sync", s.haSyncNow)
 	authed.HandleFunc("GET /qos", s.qosPage)
 	authed.HandleFunc("POST /qos/links", s.qosLink)
 	authed.HandleFunc("POST /qos/classes", s.qosClass)
@@ -725,6 +734,7 @@ func (s *Server) confirmPost(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, backTo(r, "/apply"), "err", err.Error())
 		return
 	}
+	go s.haPush()
 	redirect(w, r, backTo(r, "/apply"), "msg", "Konfigurasi dikonfirmasi dan permanen.")
 }
 

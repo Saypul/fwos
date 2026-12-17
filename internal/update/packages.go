@@ -11,7 +11,7 @@ import (
 // Packages are the Debian packages features of newer releases need. A
 // system installed from an older ISO gets them on its next start of
 // fwos-web (EnsurePackages), since the old updater does not know them.
-var Packages = []string{"dnsmasq-base", "chrony"}
+var Packages = []string{"dnsmasq-base", "chrony", "keepalived", "conntrackd"}
 
 // Missing returns the packages of list that dpkg does not have installed.
 func Missing(list []string) []string {
@@ -41,6 +41,11 @@ func EnsurePackages(ctx context.Context) ([]string, error) {
 	cmd.Env = env
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return miss, fmt.Errorf("apt-get install %s: %v: %s", strings.Join(miss, " "), err, lastLines(string(out), 3))
+	}
+	// fwos runs keepalived and conntrackd under its own units.
+	for _, u := range []string{"keepalived.service", "conntrackd.service"} {
+		exec.Command("systemctl", "disable", "--now", u).Run()
+		exec.Command("systemctl", "mask", u).Run()
 	}
 	return miss, nil
 }

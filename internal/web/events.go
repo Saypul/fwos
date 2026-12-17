@@ -27,6 +27,7 @@ type watchState struct {
 	highCPU    int // rounds in a row above the threshold
 	alertsSeen bool
 	lastReport string // day the daily report went out
+	haSeen     time.Time
 }
 
 const watchEvery = 30 * time.Second
@@ -122,6 +123,20 @@ func (s *Server) watchRound(st *watchState, now time.Time) {
 			}
 		}
 		st.ifaceUp[name] = ist.Up
+	}
+
+	// HA transitions (written by fwctl ha-notify).
+	if c.HA.Enabled {
+		if hs := readHAState(s.haStatePath); hs.State != "" && !hs.Time.Equal(st.haSeen) {
+			if !st.haSeen.IsZero() {
+				level := "warning"
+				if hs.State == "FAULT" {
+					level = "critical"
+				}
+				s.emit("ha", level, "", "HA: node ini sekarang "+hs.State, "Peran "+c.HA.Role+", peer "+c.HA.Peer+".")
+			}
+			st.haSeen = hs.Time
+		}
 	}
 
 	// Daily report.

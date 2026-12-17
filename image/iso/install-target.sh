@@ -40,8 +40,8 @@ install -d /usr/share/doc/fwos
 install -m 0644 "$SRC/README.md" "$SRC/config.example.yaml" /usr/share/doc/fwos/
 
 # fwos owns nftables and runs Suricata itself; the stock units would flush
-# the ruleset / start a second Suricata.
-for unit in nftables.service suricata.service; do
+# the ruleset / start a second Suricata, keepalived or conntrackd.
+for unit in nftables.service suricata.service keepalived.service conntrackd.service; do
 	systemctl disable "$unit" 2>/dev/null || true
 	systemctl mask "$unit"
 done

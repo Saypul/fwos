@@ -408,3 +408,5 @@ td form.inline-form { display: flex; flex-wrap: nowrap; align-items: center; gap
 td .inline-form select, td .inline-form input { width: auto; min-width: 0; }
 td .inline-form input[type=password] { width: 150px; }
 td.ops { white-space: nowrap; }
+.vip-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 16px; margin-top: 8px; }
+.vip-grid label { display: flex; flex-direction: column; gap: 4px; }

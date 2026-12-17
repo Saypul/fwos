@@ -1,0 +1,14 @@
+[Unit]
+Description=Bentara OS connection state sync (conntrackd)
+Documentation=file:///usr/share/doc/fwos/README.md
+After=network-online.target fwos-firewall.service
+Wants=network-online.target
+ConditionPathExists=/etc/fwos/conntrackd.conf
+
+[Service]
+ExecStart=/usr/sbin/conntrackd -C /etc/fwos/conntrackd.conf
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

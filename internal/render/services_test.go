@@ -199,3 +199,44 @@ func TestQoSRender(t *testing.T) {
 		}
 	}
 }
+
+func TestHARender(t *testing.T) {
+	c := loadExample(t)
+	c.Interfaces = append(c.Interfaces, config.Interface{Name: "sync", Dev: "ens20", Zone: "sync", Addresses: []string{"10.255.9.1/30"}})
+	c.HA = config.HA{Enabled: true, Role: "primary", Peer: "10.255.9.2", SyncInterface: "sync", VRID: 51, StateSync: true, ConfigSync: true,
+		Virtual: []config.HAVirtual{{Interface: "downstream", Address: "10.255.1.3/30"}}}
+	files, err := All(c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ka := files[KeepalivedConf]
+	for _, want := range []string{"router_id bentara", "enable_script_security", `notify "/usr/local/bin/fwctl ha-notify"`,
+		"interface ens19", "virtual_router_id 51", "priority 150", "10.255.1.3/30 dev ens19"} {
+		if !strings.Contains(ka, want) {
+			t.Errorf("keepalived missing %q:\n%s", want, ka)
+		}
+	}
+	ctd := files[ConntrackdConf]
+	for _, want := range []string{"IPv4_address 10.255.9.1", "IPv4_Destination_Address 10.255.9.2", "Interface ens20", "Mode FTFW", "IPv4_address 10.255.1.3"} {
+		if !strings.Contains(ctd, want) {
+			t.Errorf("conntrackd missing %q", want)
+		}
+	}
+	nft := files[NftFile]
+	for _, want := range []string{`iifname { "ens19" } ip protocol vrrp counter accept comment "fwos:ha"`,
+		`iifname "ens20" ip saddr 10.255.9.2 udp dport 3780 counter accept`, `iifname "ens20" ip saddr 10.255.9.2 tcp dport 8443 counter accept`} {
+		if !strings.Contains(nft, want) {
+			t.Errorf("ruleset missing %q", want)
+		}
+	}
+	c.HA.Role, c.HA.NoPreempt, c.HA.StateSync = "secondary", true, false
+	files, _ = All(c, nil)
+	if !strings.Contains(files[KeepalivedConf], "priority 100") || !strings.Contains(files[KeepalivedConf], "nopreempt") || files[ConntrackdConf] != "" {
+		t.Error("secondary / no state sync rendered wrong")
+	}
+	c.HA.Virtual = append(c.HA.Virtual, config.HAVirtual{Interface: "upstream", Address: "10.255.0.2/30"})
+	c.HA.Peer = "10.9.9.9"
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "ha.peer") || !strings.Contains(err.Error(), "must be a free address") {
+		t.Errorf("validation: %v", err)
+	}
+}

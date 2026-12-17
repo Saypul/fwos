@@ -1,0 +1,60 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}{{$h := .Cfg.HA}}
+<div class="page-head">
+  <div>
+    <h1>High availability</h1>
+    <p class="muted">Dua firewall berpasangan. VRRP (keepalived) memindahkan <b>alamat virtual</b> (gateway yang dipakai klien) ke node yang sehat dalam hitungan detik. Dengan <b>sinkronisasi koneksi</b> (conntrackd) sesi yang sedang berjalan tidak putus, dan dengan <b>sinkronisasi konfigurasi</b> primary mengirim konfigurasinya ke secondary setiap kali dikonfirmasi.</p>
+  </div>
+  {{if $h.Enabled}}{{if eq $d.State.State "MASTER"}}<span class="state ok"><span class="dot"></span>Aktif (MASTER)</span>{{else if eq $d.State.State "BACKUP"}}<span class="state ok"><span class="dot"></span>Siaga (BACKUP)</span>{{else if $d.State.State}}<span class="state warn"><span class="dot"></span>{{$d.State.State}}</span>{{else}}<span class="state warn"><span class="dot"></span>Belum berjalan</span>{{end}}{{else}}<span class="state warn"><span class="dot"></span>Nonaktif</span>{{end}}
+</div>
+
+{{if $h.Enabled}}
+<section class="panel">
+  <h2 class="panel-title">Status</h2>
+  <div class="kpis">
+    <div class="kpi"><span class="kpi-label">Node ini</span><b class="kpi-value">{{$h.Role}}</b><span class="kpi-note">{{or $d.State.State "-"}}{{if not $d.State.Time.IsZero}} sejak {{when $d.State.Time}}{{end}}</span></div>
+    <div class="kpi"><span class="kpi-label">Peer</span><b class="kpi-value">{{$h.Peer}}</b><span class="kpi-note">lewat {{$h.SyncInterface}} · VRID {{$h.VRID}}</span></div>
+    <div class="kpi"><span class="kpi-label">Sinkronisasi konfigurasi</span>
+      {{if eq $h.Role "primary"}}<b class="kpi-value">{{if $d.Sent.IsZero}}-{{else}}{{when $d.Sent}}{{end}}</b><span class="kpi-note">{{if $d.SendErr}}<span class="badge-err">{{$d.SendErr}}</span>{{else if $h.ConfigSync}}dikirim saat Konfirmasi{{else}}nonaktif{{end}}</span>
+      {{else}}<b class="kpi-value">{{if $d.Received.IsZero}}-{{else}}{{when $d.Received}}{{end}}</b><span class="kpi-note">{{if $d.RecvErr}}<span class="badge-err">{{$d.RecvErr}}</span>{{else if $d.From}}dari {{$d.From}}{{else}}menunggu primary{{end}}</span>{{end}}</div>
+    <div class="kpi"><span class="kpi-label">Rahasia HA</span><b class="kpi-value">{{if $d.HasSecret}}tersimpan{{else}}<span class="muted">belum</span>{{end}}</b><span class="kpi-note">harus sama di kedua node</span></div>
+  </div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Alamat virtual</th><th>Interface</th><th>Di node ini</th></tr></thead>
+  <tbody>{{range $h.Virtual}}<tr><td><code>{{.Address}}</code></td><td>{{.Interface}}</td><td>{{if index $d.VIPs .Address}}<span class="pill ok">ada</span>{{else}}<span class="tag">tidak</span>{{end}}</td></tr>{{end}}</tbody></table></div>
+  {{if eq $h.Role "primary"}}<form class="panel-foot form" method="post" action="/ha/sync"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">Sinkronkan konfigurasi sekarang</button></form>{{end}}
+  {{with $d.Conntrack}}<pre class="panel-body small">{{.}}</pre>{{end}}
+</section>
+{{end}}
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Pengaturan</h2></div>
+  <form class="form panel-body" method="post" action="/ha/settings">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <label class="check wide"><input type="checkbox" name="enabled" {{if $h.Enabled}}checked{{end}}> HA aktif</label>
+      <label>Peran node ini<select name="role"><option value="primary" {{if eq $h.Role "primary"}}selected{{end}}>primary (prioritas 150)</option><option value="secondary" {{if eq $h.Role "secondary"}}selected{{end}}>secondary (prioritas 100)</option></select></label>
+      <label>Interface sinkronisasi <small class="muted">sebaiknya link khusus antar node</small><select name="sync_interface">{{range .Cfg.Interfaces}}<option value="{{.Name}}" {{if eq .Name $h.SyncInterface}}selected{{end}}>{{.Name}} ({{join .Addresses ", "}})</option>{{end}}</select></label>
+      <label>IP peer <small class="muted">alamat node lain di interface sinkronisasi</small><input name="peer" value="{{$h.Peer}}" placeholder="10.255.9.2"></label>
+      <label>VRID<input name="vrid" type="number" min="1" max="255" value="{{$h.VRID}}"></label>
+      <fieldset class="wide"><legend>Alamat virtual per interface <small class="muted">CIDR, alamat bebas di subnet itu; klien memakai alamat ini sebagai gateway. Kosongkan untuk interface yang tidak ikut.</small></legend>
+        <div class="vip-grid">{{range .Cfg.Interfaces}}{{$n := .Name}}<label>{{.Name}} <small class="muted">node ini: {{join .Addresses ", "}}</small><input name="vip_{{.Name}}" value="{{range $h.Virtual}}{{if eq .Interface $n}}{{.Address}}{{end}}{{end}}" placeholder="mis. 10.10.1.1/24"></label>{{end}}</div>
+      </fieldset>
+      <label class="check"><input type="checkbox" name="config_sync" {{if $h.ConfigSync}}checked{{end}}> Sinkronisasi konfigurasi (primary → secondary)</label>
+      <label class="check"><input type="checkbox" name="state_sync" {{if $h.StateSync}}checked{{end}}> Sinkronisasi koneksi (conntrackd)</label>
+      <label class="check"><input type="checkbox" name="no_preempt" {{if $h.NoPreempt}}checked{{end}}> Primary tidak mengambil alih lagi otomatis setelah pulih</label>
+      <label class="wide">Rahasia HA <small class="muted">{{if $d.HasSecret}}tersimpan; kosongkan untuk tetap{{else}}minimal 16 karakter, sama di kedua node{{end}}</small><input name="secret" type="password" autocomplete="new-password"></label>
+    </div>
+    <div class="row"><button>Simpan</button></div>
+  </form>
+</section>
+<details class="card help">
+  <summary>Cara memasang pasangan HA</summary>
+  <ol>
+    <li>Pasang Bentara OS di dua mesin dengan interface yang sama. Beri tiap node alamatnya sendiri di setiap subnet, dan sambungkan link khusus antar node (interface sinkronisasi).</li>
+    <li>Di kedua node: aktifkan HA, isi peran (primary/secondary), IP peer, alamat virtual yang sama, dan rahasia yang sama, lalu Terapkan.</li>
+    <li>Ganti gateway klien/router lain ke alamat virtual. Untuk NAT keluar, gunakan source NAT ke alamat virtual WAN (bukan masquerade) agar koneksi tetap jalan setelah failover.</li>
+    <li>Setelah itu ubah konfigurasi di primary saja; secondary mengikutinya. Hostname, alamat interface, akses manajemen dan pengaturan HA tetap milik masing-masing node.</li>
+  </ol>
+</details>
+{{end}}

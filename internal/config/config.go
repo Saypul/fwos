@@ -41,7 +41,33 @@ type Config struct {
 	Notify     Notify      `yaml:"notify,omitempty"`
 	Logging    Logging     `yaml:"logging,omitempty"`
 	QoS        QoS         `yaml:"qos,omitempty"`
+	HA         HA          `yaml:"ha,omitempty"`
 }
+
+// HA pairs two firewalls: VRRP (keepalived) moves the virtual addresses
+// (the gateways clients use) to the healthy node, conntrackd keeps the
+// connection table in step so sessions survive a failover, and the
+// primary pushes its configuration to the secondary after every apply.
+// Hostname, interface addresses and this section stay per node.
+type HA struct {
+	Enabled       bool        `yaml:"enabled,omitempty"`
+	Role          string      `yaml:"role,omitempty"` // primary | secondary
+	Peer          string      `yaml:"peer,omitempty"` // the other node's address on SyncInterface
+	SyncInterface string      `yaml:"sync_interface,omitempty"`
+	VRID          int         `yaml:"vrid,omitempty"`
+	Virtual       []HAVirtual `yaml:"virtual,omitempty"`
+	ConfigSync    bool        `yaml:"config_sync,omitempty"`
+	StateSync     bool        `yaml:"state_sync,omitempty"`
+	NoPreempt     bool        `yaml:"no_preempt,omitempty"` // primary does not take over again when back
+}
+
+type HAVirtual struct {
+	Interface string `yaml:"interface"`
+	Address   string `yaml:"address"` // CIDR, e.g. 10.10.1.1/24
+}
+
+// HAPort is conntrackd's sync port.
+const HAPort = 3780
 
 // QoS shapes the internet links with CAKE (no bufferbloat, fair sharing
 // per device, four priority tins), classifies traffic into those tins and
@@ -121,7 +147,7 @@ type NotifyTelegram struct {
 }
 
 // NotifyKinds are the event kinds, in the order the panel lists them.
-var NotifyKinds = []string{"wan", "ids", "ddos", "login", "config", "update", "system", "lists"}
+var NotifyKinds = []string{"wan", "ha", "ids", "ddos", "login", "config", "update", "system", "lists"}
 
 // Logging forwards the system log to remote syslog servers / SIEMs.
 type Logging struct {
@@ -687,6 +713,12 @@ func (c *Config) ApplyDefaults() {
 			l.Filter = "firewall"
 		}
 	}
+	if c.HA.Role == "" {
+		c.HA.Role = "primary"
+	}
+	if c.HA.VRID == 0 {
+		c.HA.VRID = 51
+	}
 	if c.WAN.Mode == "" {
 		c.WAN.Mode = "failover"
 	}
@@ -1024,6 +1056,7 @@ func (c *Config) Validate() error {
 	c.validateGeoIP(add, zones)
 	c.validateNotify(add)
 	c.validateQoS(add)
+	c.validateHA(add)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
@@ -1959,5 +1992,55 @@ func (c *Config) validateQoS(add func(string, ...any)) {
 		if l.DownloadMbit < 0 || l.UploadMbit < 0 || (l.DownloadMbit == 0 && l.UploadMbit == 0) || l.DownloadMbit > 100000 || l.UploadMbit > 100000 {
 			add("%s: set download and/or upload (Mbit, up to 100000)", where)
 		}
+	}
+}
+
+func (c *Config) validateHA(add func(string, ...any)) {
+	h := c.HA
+	if !h.Enabled {
+		return
+	}
+	if h.Role != "primary" && h.Role != "secondary" {
+		add("ha.role must be primary or secondary")
+	}
+	if h.VRID < 1 || h.VRID > 255 {
+		add("ha.vrid must be 1..255")
+	}
+	si := c.Iface(h.SyncInterface)
+	peer, err := netip.ParseAddr(h.Peer)
+	switch {
+	case si == nil:
+		add("ha.sync_interface %q is not an interface", h.SyncInterface)
+	case err != nil || !peer.Is4():
+		add("ha.peer %q must be the other node's IPv4 address", h.Peer)
+	default:
+		p, ok := si.Addr4()
+		if !ok || !p.Masked().Contains(peer) || p.Addr() == peer {
+			add("ha.peer %s must be in the subnet of %s and not this node's address", peer, h.SyncInterface)
+		}
+	}
+	if len(h.Virtual) == 0 {
+		add("ha.virtual is empty: no address would move on failover")
+	}
+	seen := map[string]bool{}
+	for _, v := range h.Virtual {
+		where := "ha virtual " + v.Address
+		i := c.Iface(v.Interface)
+		vp, err := netip.ParsePrefix(v.Address)
+		switch {
+		case i == nil:
+			add("%s: unknown interface %q", where, v.Interface)
+		case err != nil || !vp.Addr().Is4():
+			add("%s: must be IPv4 CIDR (e.g. 10.10.1.1/24)", where)
+		default:
+			own, ok := i.Addr4()
+			if !ok || !own.Masked().Contains(vp.Addr()) || own.Addr() == vp.Addr() {
+				add("%s: must be a free address in the subnet of %s (each node keeps its own address there)", where, v.Interface)
+			}
+		}
+		if seen[v.Interface] {
+			add("%s: one virtual address per interface", where)
+		}
+		seen[v.Interface] = true
 	}
 }

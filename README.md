@@ -44,6 +44,7 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **Blocklist** | Feed (Spamhaus DROP, FireHOL, dll.) diperbarui otomatis, blokir manual seketika (juga dari halaman Log), **auto-ban scanner** di kernel. Di-drop sebelum conntrack. **Halaman blokir** untuk klien yang membuka situs terblokir. |
 | **VPN** | WireGuard untuk HP/laptop dan site-to-site; tambah peer dari web dengan **QR code**; zona `vpn` sendiri; peer baru tanpa memutus tunnel lain. |
 | **IDS / IPS** | Suricata 7 + ET Open; mode pasif (alert) atau inline NFQUEUE **fail-open**; update rule otomatis & reload live; matikan signature / blokir sumber dari tabel alert. |
+| **High availability** | Pasangan dua firewall: **VRRP** (keepalived) memindahkan alamat virtual ke node sehat (failover < 1 detik dalam uji), **conntrackd** menyinkronkan tabel koneksi, dan **sinkronisasi konfigurasi** terenkripsi dari primary ke secondary (termasuk kunci WireGuard); status dan notifikasi failover. |
 | **Instalasi** | ISO online (±70 MB) dan **offline** (±850 MB, tanpa internet, dengan firmware untuk bare metal); installer memilih NIC & disk, menanyakan IP manajemen, akses dan password langkah demi langkah; boot pertama langsung aktif. |
 | **Notifikasi & log** | Kejadian penting (gateway putus/pulih, alert IDS tinggi, serangan DDoS & ban, login gagal/lockout, Terapkan/rollback, update, CPU/memori/disk/conntrack, interface down, feed gagal) dikirim lewat **email, webhook, Telegram** dengan tingkat minimum dan jeda; riwayat kejadian; **syslog remote/SIEM** (UDP/TCP/TLS, RFC 5424/3164, filter). |
 | **Laporan** | Laporan 24 jam / 7 hari / 30 hari: trafik per interface, paket di-drop, Anti-DDoS, blocklist, Geo-IP, alert IDS, sumber & port paling banyak di-drop, DNS, kejadian; cetak/PDF; laporan harian lewat notifikasi. |
@@ -255,6 +256,29 @@ Menu **Jaringan → Multi-WAN** atau `wan:` di `config.yaml`. Setiap gateway (`i
 | `balance` | semua gateway sehat (multipath per koneksi, sesuai `weight`) |
 
 Monitor berjalan di dalam `fwos-web`. Route cadangan per gateway (metric 100+prioritas) dipasang networkd, jadi bila monitor berhenti internet tetap jalan lewat urutan prioritas. Gateway pertama yang ditambahkan dari panel otomatis mengambil alih route default statis yang ada. Status di panel atau `fwctl wan`. Untuk internet keluar lewat beberapa link biasanya juga perlu source NAT masquerade ke zona link-link itu.
+
+## High availability
+
+Menu **Jaringan → High availability** atau `ha:` di `config.yaml`, di kedua node:
+
+```yaml
+ha:
+  enabled: true
+  role: primary            # node lain: secondary
+  sync_interface: sync     # link khusus antar node
+  peer: 10.255.9.2         # alamat node lain di link itu
+  vrid: 51
+  virtual:                 # gateway yang dipakai klien, sama di kedua node
+    - { interface: downstream, address: 10.255.1.3/30 }
+  config_sync: true
+  state_sync: true
+```
+
+- **VRRP** (keepalived, `fwos-ha.service`): primary berprioritas 150, secondary 100; alamat virtual pindah dalam hitungan detik bila node/link mati, dan kembali ke primary saat pulih (kecuali `no_preempt`). Transisi tercatat dan dikirim sebagai notifikasi (`ha`).
+- **Sinkronisasi koneksi** (conntrackd FTFW, `fwos-conntrackd.service`, UDP 3780 di link sinkronisasi): koneksi yang berjalan tetap hidup setelah failover.
+- **Sinkronisasi konfigurasi**: setelah Konfirmasi di primary, konfigurasi (dan kunci WireGuard) dikirim terenkripsi dengan rahasia bersama (`fwctl ha secret` atau panel) ke secondary, yang menerapkannya. Hostname, alamat interface, akses manajemen dan bagian `ha` tetap milik masing-masing node. Jam kedua node harus sinkron (NTP).
+- Untuk NAT keluar pada pasangan HA, pakai source NAT ke alamat virtual WAN (bukan masquerade).
+- `fwctl ha status|secret|sync`. Paket `keepalived` dan `conntrackd` ada di ISO; instalasi lama mendapatkannya lewat `fwctl packages`.
 
 ## QoS (traffic shaping)
 
@@ -482,6 +506,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] High availability: VRRP, sinkronisasi koneksi dan konfigurasi
 - [x] QoS: CAKE shaping, prioritas trafik, batas bandwidth
 - [x] Beberapa akun admin dengan role dan 2FA (TOTP)
 - [x] Backup/restore terenkripsi dan riwayat versi konfigurasi

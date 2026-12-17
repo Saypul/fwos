@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"fwos/internal/blocklist"
 	"fwos/internal/brand"
 	"fwos/internal/config"
+	"fwos/internal/hasync"
 	"fwos/internal/netinfo"
 	"fwos/internal/render"
 	"fwos/internal/setup"
@@ -59,6 +61,8 @@ const usage = `fwctl - Bentara OS (fwos) firewall control
   fwctl blocklist unban <ip>      lift an auto-ban
   fwctl wan                       multi-WAN gateway health and the active default route
   fwctl wan-monitor [-c file]     run the gateway monitor in the foreground (fwos-web runs it normally)
+  fwctl ha status|secret|sync      high availability: state, set the shared secret, push the config to the secondary
+  fwctl ha-notify <type> <name> <state> [prio]  VRRP transition hook (run by keepalived)
   fwctl backup [-o file] [-password]   archive /etc/fwos (config, keys, passwords); asks for an encryption password
   fwctl restore <file> [-with-password]  restore a backup (its config becomes the candidate) or a config.yaml
   fwctl history [show|restore <id>]     applied configuration versions
@@ -156,6 +160,10 @@ func main() {
 		}
 		m := wan.New(func() (*config.Config, error) { return config.Load(path) }, state)
 		m.Loop(context.Background())
+	case "ha-notify":
+		err = haNotify(fs.Args())
+	case "ha":
+		err = haCmd(a, fs.Args())
 	case "user":
 		err = userCmd(users.New(a.StateDir()), fs.Args())
 	case "backup":
@@ -639,4 +647,99 @@ func writeTemp(b []byte) string {
 	f.Write(b)
 	f.Close()
 	return f.Name()
+}
+
+const haStateFile = "/run/fwos/ha-state.json"
+
+// haNotify records a VRRP transition and moves the connection state the
+// way conntrackd's primary-backup script does.
+func haNotify(args []string) error {
+	if len(args) < 3 {
+		return fmt.Errorf("usage: fwctl ha-notify <type> <name> <state> [priority]")
+	}
+	state := strings.ToUpper(args[2])
+	os.MkdirAll(filepath.Dir(haStateFile), 0o755)
+	b, _ := json.Marshal(map[string]any{"state": state, "time": time.Now()})
+	os.WriteFile(haStateFile, b, 0o644)
+	conf := "/etc/fwos/conntrackd.conf"
+	if _, err := os.Stat(conf); err != nil {
+		return nil
+	}
+	ctd := func(flag string) { exec.Command("conntrackd", "-C", conf, flag).Run() }
+	switch state {
+	case "MASTER":
+		ctd("-c") // commit the replicated connections into the kernel
+		ctd("-f") // flush the caches
+		ctd("-R") // resync with the kernel table
+		ctd("-B") // send a bulk update to the backup
+	case "BACKUP":
+		ctd("-t") // shorten the kernel timers of stale entries
+		ctd("-n") // ask the master for a resync
+	case "FAULT":
+		ctd("-t")
+	}
+	return nil
+}
+
+func haCmd(a *apply.Applier, args []string) error {
+	if len(args) == 0 {
+		args = []string{"status"}
+	}
+	switch args[0] {
+	case "secret":
+		sec, err := readSecret("Shared HA secret (same on both nodes, min 16): ")
+		if err != nil {
+			return err
+		}
+		return hasync.SaveSecret(a.StateDir(), sec)
+	case "status":
+		c, err := config.Load(a.RunningPath())
+		if err != nil {
+			return err
+		}
+		if !c.HA.Enabled {
+			fmt.Println("HA off")
+			return nil
+		}
+		st := "unknown (keepalived not started yet)"
+		if b, err := os.ReadFile(haStateFile); err == nil {
+			var v struct {
+				State string    `json:"state"`
+				Time  time.Time `json:"time"`
+			}
+			json.Unmarshal(b, &v)
+			st = v.State + " since " + v.Time.Local().Format("2006-01-02 15:04:05")
+		}
+		fmt.Printf("role %s, peer %s, state %s\n", c.HA.Role, c.HA.Peer, st)
+		for _, v := range c.HA.Virtual {
+			fmt.Printf("  virtual %s on %s\n", v.Address, v.Interface)
+		}
+		return nil
+	case "sync":
+		c, err := config.Load(a.RunningPath())
+		if err != nil {
+			return err
+		}
+		if !c.HA.Enabled || c.HA.Role != "primary" {
+			return fmt.Errorf("only the primary of an enabled HA pair pushes its config")
+		}
+		secret := hasync.LoadSecret(a.StateDir())
+		if secret == "" {
+			return fmt.Errorf("no HA secret: fwctl ha secret")
+		}
+		cfg, err := os.ReadFile(a.RunningPath())
+		if err != nil {
+			return err
+		}
+		msg, err := hasync.Pack(a.StateDir(), c.System.Hostname, cfg, secret)
+		if err != nil {
+			return err
+		}
+		if err := hasync.Push(context.Background(), c.HA.Peer, c.Management.WebPort, msg); err != nil {
+			return err
+		}
+		fmt.Println("configuration pushed to", c.HA.Peer)
+		return nil
+	}
+	return fmt.Errorf("usage: fwctl ha status|secret|sync")
 }
