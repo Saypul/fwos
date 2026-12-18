@@ -137,6 +137,9 @@ type OSPFInterface struct {
 	Cost      int    `yaml:"cost,omitempty"`
 	// Passive announces the subnet without forming neighbors on it.
 	Passive bool `yaml:"passive,omitempty"`
+	// MTUIgnore forms the adjacency although the neighbor's MTU differs
+	// (it otherwise stays in ExStart). Better: the same MTU on both sides.
+	MTUIgnore bool `yaml:"mtu_ignore,omitempty"`
 }
 
 type BGP struct {

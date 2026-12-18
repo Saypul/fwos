@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"os"
 	"os/exec"
 	"slices"
 	"sort"
@@ -122,6 +123,9 @@ func (s *Server) routingPage(w http.ResponseWriter, r *http.Request) {
 	if run, _ := s.running(); run != nil && run.Routing.Active() {
 		ospf, bgp, err := routingStatus(run.Routing)
 		data["OSPF"], data["BGP"], data["Live"] = ospf, bgp, true
+		data["OSPFStuck"] = slices.ContainsFunc(ospf, func(n ospfNeighbor) bool {
+			return strings.HasPrefix(n.State, "ExStart") || strings.HasPrefix(n.State, "Exchange")
+		})
 		if err != nil {
 			data["StatusErr"] = "FRR belum menjawab: " + err.Error() + ". Cek dengan: systemctl status frr; journalctl -u frr"
 		}
@@ -131,6 +135,7 @@ func (s *Server) routingPage(w http.ResponseWriter, r *http.Request) {
 		ospfIf[oi.Interface] = oi
 	}
 	data["OSPFIf"] = ospfIf
+	data["MTU"] = linkMTU(c)
 	nb := config.BGPNeighbor{}
 	if i := slices.IndexFunc(c.Routing.BGP.Neighbors, func(x config.BGPNeighbor) bool { return x.Address == r.URL.Query().Get("neighbor") }); i >= 0 {
 		nb = c.Routing.BGP.Neighbors[i]
@@ -168,7 +173,7 @@ func (s *Server) routingSettings(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			o.Interfaces = append(o.Interfaces, config.OSPFInterface{Interface: i.Name, Area: strings.TrimSpace(f("area_" + i.Name)),
-				Cost: cost, Passive: checked(r, "passive_"+i.Name)})
+				Cost: cost, Passive: checked(r, "passive_"+i.Name), MTUIgnore: checked(r, "mtuign_"+i.Name)})
 		}
 		if part == "ospf" {
 			return nil
@@ -255,4 +260,16 @@ func (s *Server) bgpNeighborOp(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	})
+}
+
+// linkMTU reads each interface's current MTU (shown next to OSPF
+// interfaces: a mismatch with the neighbor stops the adjacency).
+var linkMTU = func(c *config.Config) map[string]string {
+	m := map[string]string{}
+	for _, i := range c.Interfaces {
+		if b, err := os.ReadFile("/sys/class/net/" + i.Device() + "/mtu"); err == nil {
+			m[i.Device()] = strings.TrimSpace(string(b))
+		}
+	}
+	return m
 }

@@ -24,7 +24,7 @@ func TestRoutingPanel(t *testing.T) {
 	csrf := csrfRe.FindStringSubmatch(page)[1]
 	c, _ := config.Load(a.CandidatePath())
 	in, lan := c.Interfaces[0].Name, c.Interfaces[len(c.Interfaces)-1].Name
-	body(t)(cl.PostForm(ts.URL+"/routing", url.Values{"csrf": {csrf}, "ospf": {"on"}, "ospf_" + in: {"on"}, "area_" + in: {"0"},
+	body(t)(cl.PostForm(ts.URL+"/routing", url.Values{"csrf": {csrf}, "ospf": {"on"}, "ospf_" + in: {"on"}, "area_" + in: {"0"}, "mtuign_" + in: {"on"},
 		"ospf_" + lan: {"on"}, "passive_" + lan: {"on"}, "cost_" + lan: {"20"}, "redistribute": {"static"}, "asn": {"65001"}, "networks": {"10.10.1.0/24"}}))
 	if page := body(t)(cl.PostForm(ts.URL+"/routing/neighbors", url.Values{"csrf": {csrf}, "address": {"bukan-ip"}, "remote_as": {"1"}})); !strings.Contains(page, "bukan IP") {
 		t.Error("bad neighbor accepted")
@@ -40,7 +40,7 @@ func TestRoutingPanel(t *testing.T) {
 		t.Fatal(err)
 	}
 	frr := string(mustRead(t, a.Root+"/etc/frr/frr.conf"))
-	for _, want := range []string{"neighbor 10.255.0.1 password md5-rahasia", "ip ospf passive", "ip ospf cost 20", "redistribute static", "network 10.10.1.0/24"} {
+	for _, want := range []string{"neighbor 10.255.0.1 password md5-rahasia", "ip ospf passive", "ip ospf cost 20", "ip ospf mtu-ignore", "redistribute static", "network 10.10.1.0/24"} {
 		if !strings.Contains(frr, want) {
 			t.Errorf("frr.conf lacks %q", want)
 		}
@@ -60,6 +60,19 @@ func TestRoutingPanel(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("routing page lacks %q", want)
 		}
+	}
+	if strings.Contains(page, "tertahan di ExStart") {
+		t.Error("MTU hint shown for a Full neighbor")
+	}
+	// A neighbor stuck in ExStart (MTU mismatch) gets a hint.
+	vtysh = func(cmd string) ([]byte, error) {
+		if strings.Contains(cmd, "ospf") {
+			return []byte(`{"neighbors":{"192.168.60.1":[{"nbrState":"ExStart/Backup","ifaceAddress":"192.168.60.1","ifaceName":"ens18:192.168.60.7"}]}}`), nil
+		}
+		return os.ReadFile("testdata/frr-bgp.json")
+	}
+	if page := body(t)(cl.Get(ts.URL + "/routing")); !strings.Contains(page, "tertahan di ExStart") {
+		t.Error("no MTU hint for a neighbor in ExStart")
 	}
 	// Turning routing off removes FRR's files.
 	body(t)(cl.PostForm(ts.URL+"/routing/neighbors/10.255.0.1/delete", url.Values{"csrf": {csrf}}))

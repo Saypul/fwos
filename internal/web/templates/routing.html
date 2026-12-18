@@ -24,13 +24,15 @@
   <p class="panel-note muted">Untuk bertukar route dengan router lain di jaringan sendiri (mis. VyOS, MikroTik). Centang interface yang menuju router tetangga; <i>passive</i> untuk interface LAN yang subnetnya cukup diumumkan tanpa mencari tetangga. Area dan cost harus cocok dengan sisi tetangga.</p>
   <form class="form panel-body" method="post" action="/routing"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="part" value="ospf">
     <div class="row"><label class="check"><input type="checkbox" name="ospf" {{if $rt.OSPF.Enabled}}checked{{end}}> Aktifkan OSPF</label></div>
-    <div class="table-wrap"><table><thead><tr><th>Interface</th><th>Ikut OSPF</th><th>Area</th><th>Cost</th><th>Passive</th></tr></thead>
+    <div class="table-wrap"><table><thead><tr><th>Interface</th><th>Ikut OSPF</th><th>Area</th><th>Cost</th><th>Passive</th><th title="ip ospf mtu-ignore">Abaikan MTU</th></tr></thead>
     <tbody>{{range .Cfg.Interfaces}}{{$oi := index $oif .Name}}<tr>
-      <td><b>{{.Name}}</b> <code>{{.Device}}</code> <small class="muted">zona {{.Zone}} · {{join .Addresses ", "}}</small></td>
+      <td><b>{{.Name}}</b> <code>{{.Device}}</code> <small class="muted">zona {{.Zone}} · {{join .Addresses ", "}}{{with index $d.MTU .Device}} · MTU {{.}}{{end}}</small></td>
       <td><input type="checkbox" name="ospf_{{.Name}}" aria-label="OSPF di {{.Name}}" {{if $oi.Interface}}checked{{end}}></td>
       <td><input name="area_{{.Name}}" value="{{$oi.Area}}" placeholder="0" size="9" aria-label="Area {{.Name}}"></td>
       <td><input name="cost_{{.Name}}" type="number" min="1" max="65535" value="{{if $oi.Cost}}{{$oi.Cost}}{{end}}" placeholder="10" aria-label="Cost {{.Name}}"></td>
-      <td><input type="checkbox" name="passive_{{.Name}}" aria-label="Passive {{.Name}}" {{if $oi.Passive}}checked{{end}}></td></tr>{{end}}</tbody></table></div>
+      <td><input type="checkbox" name="passive_{{.Name}}" aria-label="Passive {{.Name}}" {{if $oi.Passive}}checked{{end}}></td>
+      <td><input type="checkbox" name="mtuign_{{.Name}}" aria-label="Abaikan MTU {{.Name}}" {{if $oi.MTUIgnore}}checked{{end}}></td></tr>{{end}}</tbody></table></div>
+    <p class="muted small">MTU harus sama dengan router tetangga, kalau tidak tetangga tertahan di <i>ExStart</i>. Samakan MTU interface (Jaringan → Edit interface → MTU) atau centang <i>Abaikan MTU</i>.</p>
     <div class="row">
       {{$rd := $rt.OSPF.Redistribute}}
       <label class="check"><input type="checkbox" name="redistribute" value="connected" {{if has $rd "connected"}}checked{{end}}> Umumkan network terhubung lainnya</label>
@@ -88,6 +90,7 @@
 <div class="split even" id="status">
 <section class="panel">
   <div class="panel-head"><h2 class="panel-title">Status · neighbor OSPF</h2></div>
+  {{if $d.OSPFStuck}}<p class="panel-note flash warn">Tetangga tertahan di ExStart/Exchange: biasanya MTU kedua sisi berbeda (MTU interface di sini tampil di langkah 2). Samakan MTU dengan router tetangga, atau centang <i>Abaikan MTU</i> di langkah 2.</p>{{end}}
   <div class="table-wrap flush"><table><thead><tr><th>Router ID</th><th>Alamat</th><th>Interface</th><th>Status</th><th class="num">Naik</th></tr></thead>
   <tbody>{{range $d.OSPF}}<tr><td><code>{{.ID}}</code></td><td><code>{{.Address}}</code></td><td>{{.Interface}}</td>
     <td>{{if hasPrefix .State "Full"}}<span class="pill ok">{{.State}}</span>{{else}}<span class="pill warn">{{.State}}</span>{{end}}</td><td class="num">{{dur .Up}}</td></tr>

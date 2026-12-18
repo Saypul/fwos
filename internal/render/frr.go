@@ -71,6 +71,9 @@ func FRR(c *config.Config, passwords map[string]string) (string, error) {
 			if oi.Passive {
 				line(" ip ospf passive")
 			}
+			if oi.MTUIgnore {
+				line(" ip ospf mtu-ignore")
+			}
 			line("exit")
 			line("!")
 		}

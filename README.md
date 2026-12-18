@@ -318,6 +318,8 @@ routing:
       - { address: 198.51.100.1, remote_as: 64500, description: ISP utama }
 ```
 
+OSPF mensyaratkan MTU yang sama di kedua sisi link; bila berbeda, tetangga tertahan di *ExStart* (panel menampilkan peringatan dan MTU tiap interface). Samakan MTU interface (Jaringan → Edit interface → MTU), atau set `mtu_ignore: true` pada interface OSPF itu (*Abaikan MTU* di panel).
+
 Password TCP-MD5 per neighbor disimpan di `/etc/fwos/bgp-secret.json` (panel), bukan di `config.yaml`. Prefix yang diterima dibatasi `max_prefixes` (default 100000). Firewall membuka OSPF hanya di interface OSPF yang tidak passive dan TCP 179 hanya dari alamat neighbor. Selama routing aktif, networkd diset `ManageForeignRoutes=no` agar tidak menghapus route FRR. Status neighbor OSPF dan sesi BGP tampil di panel (`vtysh` di console).
 
 ### Policy-based routing
