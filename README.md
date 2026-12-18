@@ -20,7 +20,7 @@ ISP ── VyOS (IP statis, NAT)
    - `bentara-os-<versi>-offline-amd64.iso` (±850 MB): **tanpa internet**, untuk bare metal atau jaringan tertutup; sudah membawa firmware NIC/RAID;
    - `bentara-os-<versi>-installer-amd64.iso` (±70 MB): paket diunduh saat instalasi, jadi butuh internet.
 2. Boot di VM Proxmox atau server (USB/IPMI) → *Install Bentara OS*.
-3. Installer menanyakan langkah demi langkah: NIC manajemen (bila lebih dari satu), IP fwos, gateway, DNS, password root, jaringan yang boleh mengelola, password panel web, disk tujuan (bila lebih dari satu), lalu konfirmasi disk. Setelah reboot fwos langsung aktif, tanpa wizard.
+3. Installer (bahasa Inggris) menanyakan langkah demi langkah: interface manajemen (bila lebih dari satu), IP manual atau DHCP, IP fwos, gateway, DNS, password root, jaringan yang boleh mengelola, password panel web, disk tujuan (bila lebih dari satu), lalu konfirmasi disk. Setelah reboot fwos langsung aktif, tanpa wizard.
 4. Buka panel `https://<ip-fwos>:8443` atau `ssh root@<ip-fwos>`. Interface lain, zona, rule, VPN dan IDS diatur dari panel, seperti setup awal FortiGate.
 
 Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[docs/TESTING.md](docs/TESTING.md)**.
@@ -30,7 +30,7 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | Area | Yang bisa dilakukan |
 |---|---|
 | **Firewall** | Rule berbasis zona (`from`/`to`), objek alamat, protokol & port, accept/drop/reject, log per rule, hit counter, urutan naik/turun. IPv4 & IPv6. Kebijakan default drop. |
-| **Jaringan** | Interface (VLAN, MTU, beberapa alamat), routing statis, hostname & DNS lewat form; deteksi NIC; ganti nama zona otomatis memperbarui semua referensi. |
+| **Jaringan** | Interface (VLAN, MTU, beberapa alamat), **bond LACP / active-backup dan bridge** (tanpa reboot), routing statis, hostname & DNS lewat form; deteksi NIC; ganti nama zona otomatis memperbarui semua referensi. |
 | **Aman diubah** | Konfigurasi *kandidat* vs *berjalan* dengan diff; **commit-confirm** (rollback otomatis bila tidak dikonfirmasi, juga setelah reboot); akses manajemen tidak bisa terkunci oleh rule sendiri. |
 | **Monitoring** | Dashboard, grafik trafik RX/TX per interface (1 jam / 24 jam), viewer log drop real-time dengan filter dan "teratas". |
 | **NAT** | Port forward (DNAT, TCP/UDP, rentang port, batasi sumber, IPv4 & IPv6) dengan rule forward otomatis; source NAT masquerade atau ke alamat tetap. |
@@ -125,11 +125,23 @@ Setelah terpasang, keduanya identik. Internet tetap dibutuhkan nanti untuk `apt 
    - **VM Proxmox:** BIOS SeaBIOS atau OVMF/UEFI, disk ≥ 8 GB, RAM ≥ 1 GB (≥ 2 GB bila IDS dipakai), NIC VirtIO.
    - **Bare metal:** tulis ISO ke USB (`dd if=bentara-os-…-offline-amd64.iso of=/dev/sdX bs=4M`, Rufus mode DD, atau virtual media IPMI/iDRAC/iLO). Boot dari USB (BIOS atau UEFI, matikan Secure Boot bila gagal boot).
    - Hubungkan kabel ke port yang akan menjadi **port manajemen**. Untuk ISO online, dari IP itu mesin juga harus bisa ke internet.
-2. Boot ISO → **Install Bentara OS** (otomatis setelah 10 detik). Semua pertanyaan dijawab langsung di installer, langkah demi langkah:
+2. Boot ISO. Menu boot (BIOS dan UEFI sama):
+
+   | Entri | Untuk |
+   |---|---|
+   | **Install Bentara OS** (otomatis setelah 10 detik) | port manajemen biasa |
+   | **Network Configuration** | port manajemen lewat VLAN, bridge, atau LACP bond: buat dulu di menu ini, lalu *Finish and continue the installation* |
+   | Install Bentara OS (expert mode) | semua pertanyaan Debian ditampilkan |
+   | Rescue mode | memperbaiki sistem terpasang |
+
+   *Network Configuration* membuat VLAN (induk NIC, bond, atau bridge; ID 1–4094), bridge (anggota NIC atau bond), dan LACP bond 802.3ad (anggota NIC) langsung saat itu juga, lalu kembali ke menunya; *Remove a configuration* menghapus satu item. Semuanya tercatat di config sistem terpasang (panel → **Jaringan → Bond & bridge**, interface `mgmt` di atasnya). Switch yang belum diset LACP tetap tersambung lewat satu link. Driver bridge tidak ada di installer Debian; ISO membawanya dari paket kernel Debian yang sama. Bila tetap gagal dimuat, selama instalasi IP dipasang di anggota pertama bridge dan bridge-nya dibuat saat boot pertama.
+
+   Lalu semua pertanyaan dijawab langsung di installer, langkah demi langkah:
 
    | # | Layar installer | Contoh isian |
    |---|---|---|
-   | 1 | NIC manajemen (hanya bila ada >1 NIC) | `eno1`; NIC lain diatur setelah instalasi |
+   | 1 | Management interface (hanya bila >1 pilihan; *Go Back* membuka Network Configuration) | `eno1`, `bond0`, `bond0.20`; NIC lain diatur setelah instalasi |
+   | 1b | How is the IP address set? *Manual* / *DHCP* | *Manual*; *DHCP* melewati langkah 2–4 dan memakai IP dari DHCP sebagai IP tetap (reservasikan di server DHCP) |
    | 2 | IP address | `192.168.1.50/24` (IP tetap fwos) |
    | 3 | Gateway | `192.168.1.1` |
    | 4 | Name server (DNS) | `192.168.1.1` |
@@ -140,7 +152,7 @@ Setelah terpasang, keduanya identik. Internet tetap dibutuhkan nanti untuk `apt 
    | 9 | Konfirmasi disk yang dihapus | periksa disknya, lalu *Yes* |
    | 10 | Lokasi boot loader (BIOS saja) | disk yang sama dengan langkah 8, mis. `/dev/sda` |
 
-   Setelah itu paket dipasang tanpa pertanyaan lagi. Entri menu *Install Bentara OS, IP dari DHCP* melewati langkah 2–4 dan memakai IP dari DHCP sebagai IP tetap (reservasikan di server DHCP). Di awal instalasi installer meminta **VLAN ID** jaringan manajemen: kosongkan untuk port biasa, isi 1–4094 bila NIC tersambung ke port trunk (tag 802.1Q). Lalu pilih NIC dan isi IP (boleh langsung `192.168.1.50/24`), gateway, dan DNS. Dengan VLAN, sistem terpasang memakai NIC itu dengan VLAN tersebut (di panel: interface `mgmt`, VLAN = ID tadi).
+   Setelah itu paket dipasang tanpa pertanyaan lagi.
 3. Mesin reboot dan fwos langsung aktif, tanpa wizard. Layar login console menampilkan:
    ```
    Panel web : https://192.168.1.50:8443

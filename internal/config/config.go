@@ -27,6 +27,8 @@ type Config struct {
 	System     System      `yaml:"system"`
 	Management Management  `yaml:"management"`
 	Interfaces []Interface `yaml:"interfaces"`
+	Bonds      []Bond      `yaml:"bonds,omitempty"`
+	Bridges    []Bridge    `yaml:"bridges,omitempty"`
 	Routes     []Route     `yaml:"routes,omitempty"`
 	Objects    []Object    `yaml:"objects,omitempty"`
 	Rules      []Rule      `yaml:"rules,omitempty"`
@@ -851,6 +853,48 @@ func (i Interface) Device() string {
 	return i.Dev
 }
 
+// Bond aggregates NICs into one link (LACP by default); interfaces use
+// its name as their dev.
+type Bond struct {
+	Name    string   `yaml:"name"`
+	Members []string `yaml:"members"`
+	Mode    string   `yaml:"mode,omitempty"` // "" = 802.3ad (LACP)
+}
+
+// BondModes are the bonding modes offered, LACP first.
+var BondModes = []string{"802.3ad", "active-backup"}
+
+// BondMode returns the mode with the default filled in.
+func (b Bond) BondMode() string {
+	if b.Mode == "" {
+		return "802.3ad"
+	}
+	return b.Mode
+}
+
+// Bridge joins NICs (or bonds) into one layer-2 segment; interfaces use
+// its name as their dev.
+type Bridge struct {
+	Name    string   `yaml:"name"`
+	Members []string `yaml:"members"`
+	STP     bool     `yaml:"stp,omitempty"`
+}
+
+// Master returns the bond or bridge dev is a member of, with its kind.
+func (c *Config) Master(dev string) (name, kind string) {
+	for _, b := range c.Bonds {
+		if slices.Contains(b.Members, dev) {
+			return b.Name, "bond"
+		}
+	}
+	for _, b := range c.Bridges {
+		if slices.Contains(b.Members, dev) {
+			return b.Name, "bridge"
+		}
+	}
+	return "", ""
+}
+
 type Route struct {
 	To  string `yaml:"to"`
 	Via string `yaml:"via"`
@@ -1289,6 +1333,8 @@ func (c *Config) Validate() error {
 			}
 		}
 	}
+
+	c.validateLinks(add)
 
 	dests := map[netip.Prefix]bool{}
 	for _, r := range c.Routes {
@@ -2949,4 +2995,61 @@ func (g GeoIP) SourceName() string {
 		}
 	}
 	return "custom"
+}
+
+// validateLinks checks bonds and bridges: unique names, members that are
+// not used anywhere else, and no interface on a member.
+func (c *Config) validateLinks(add func(string, ...any)) {
+	names, member := map[string]bool{}, map[string]string{}
+	bonds := map[string]bool{}
+	check := func(kind, name string, members []string) {
+		if !devRe.MatchString(name) || strings.Contains(name, ".") {
+			add("%s name %q is invalid", kind, name)
+		}
+		if names[name] {
+			add("%s %s: name already used by another bond or bridge", kind, name)
+		}
+		names[name] = true
+		if len(members) == 0 {
+			add("%s %s has no members", kind, name)
+		}
+		for _, m := range members {
+			switch {
+			case !devRe.MatchString(m) || strings.Contains(m, "."):
+				add("%s %s: member %q is invalid", kind, name, m)
+			case m == name:
+				add("%s %s cannot be its own member", kind, name)
+			case member[m] != "":
+				add("%s %s: %s is already a member of %s", kind, name, m, member[m])
+			}
+			member[m] = name
+		}
+	}
+	for _, b := range c.Bonds {
+		check("bond", b.Name, b.Members)
+		bonds[b.Name] = true
+		if b.Mode != "" && !slices.Contains(BondModes, b.Mode) {
+			add("bond %s: mode %q is not one of %s", b.Name, b.Mode, strings.Join(BondModes, ", "))
+		}
+	}
+	for _, b := range c.Bridges {
+		check("bridge", b.Name, b.Members)
+		for _, m := range b.Members {
+			if names[m] && !bonds[m] {
+				add("bridge %s: member %s is a bridge", b.Name, m)
+			}
+		}
+	}
+	for _, b := range c.Bonds {
+		for _, m := range b.Members {
+			if names[m] {
+				add("bond %s: member %s must be a NIC", b.Name, m)
+			}
+		}
+	}
+	for _, i := range c.Interfaces {
+		if m := member[i.Dev]; m != "" {
+			add("interface %s: %s is a member of %s; use %s as the device", i.Name, i.Dev, m, m)
+		}
+	}
 }

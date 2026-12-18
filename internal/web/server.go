@@ -254,6 +254,8 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /network", s.networkPage)
 	authed.HandleFunc("POST /network/interfaces/save", s.interfaceSave)
 	authed.HandleFunc("POST /network/interfaces/delete", s.interfaceDelete)
+	authed.HandleFunc("POST /network/links/save", s.linkSave)
+	authed.HandleFunc("POST /network/links/delete", s.linkDelete)
 	authed.HandleFunc("POST /network/routes/save", s.routeSave)
 	authed.HandleFunc("POST /network/routes/delete", s.routeDelete)
 	authed.HandleFunc("POST /network/system", s.systemSave)

@@ -75,3 +75,40 @@ func TestInitFromInstallerVLAN(t *testing.T) {
 		t.Errorf("networkd files: %v", files)
 	}
 }
+
+// Installed through Network Configuration: VLAN 20 on a LACP bond, and a
+// bridge; the bond and bridge go into the config with the interface on
+// bond0.20. MGMT names the real device when the installer stood in.
+func TestInitFromInstallerBond(t *testing.T) {
+	a := &apply.Applier{Root: t.TempDir()}
+	os.MkdirAll(a.StateDir(), 0o700)
+	os.WriteFile(filepath.Join(a.StateDir(), "installer-net"),
+		[]byte("DEV=bond0.20\nMAC=bc:24:11:00:00:01\nADDR=10.20.0.5/24\nGATEWAY=10.20.0.1\nDNS=10.20.0.1\n"+
+			"BOND=bond0 802.3ad ens18,ens19\nBOND=bond1 active-backup ens20,ens21\nBRIDGE=br0 ens22,bond1\n"), 0o644)
+	if err := initCmd(a, ""); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(a.CandidatePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := c.Interfaces[0]; i.Dev != "bond0" || i.VLAN != 20 {
+		t.Fatalf("interface: %+v", i)
+	}
+	if len(c.Bonds) != 2 || c.Bonds[0].Mode != "" || c.Bonds[1].Mode != "active-backup" || len(c.Bridges) != 1 || c.Bridges[0].Members[1] != "bond1" {
+		t.Fatalf("bonds %+v bridges %+v", c.Bonds, c.Bridges)
+	}
+
+	// The bridge was stood in for by ens22 during install.
+	a = &apply.Applier{Root: t.TempDir()}
+	os.MkdirAll(a.StateDir(), 0o700)
+	os.WriteFile(filepath.Join(a.StateDir(), "installer-net"),
+		[]byte("DEV=ens22\nADDR=10.30.0.5/24\nGATEWAY=10.30.0.1\nBRIDGE=br0 ens22,ens23\nMGMT=br0\n"), 0o644)
+	if err := initCmd(a, ""); err != nil {
+		t.Fatal(err)
+	}
+	c, _ = config.Load(a.CandidatePath())
+	if i := c.Interfaces[0]; i.Dev != "br0" || i.VLAN != 0 || len(c.Bridges) != 1 {
+		t.Fatalf("interface %+v bridges %+v", i, c.Bridges)
+	}
+}

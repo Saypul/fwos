@@ -15,11 +15,11 @@ Jika ada yang gagal, kirim: langkah ke berapa, foto/salinan layar, dan output pe
 
 | # | Cek | Harapan |
 |---|---|---|
-| 1.1 | Boot ISO (BIOS) | Splash hitam Bentara OS, judul "Bentara OS installer", entri **Install Bentara OS** terpilih, jalan sendiri setelah 10 detik |
-| 1.2 | Boot ISO (UEFI) | Menu GRUB dengan splash Bentara dan 5 entri, default *Install Bentara OS* setelah 10 detik |
+| 1.1 | Boot ISO (BIOS) | Splash hitam Bentara OS, judul "Bentara OS installer", hanya 4 entri (Install Bentara OS, Network Configuration, expert mode, Rescue mode; tanpa menu Debian/Help), *Install Bentara OS* terpilih, jalan sendiri setelah 10 detik |
+| 1.2 | Boot ISO (UEFI) | Menu GRUB dengan splash Bentara dan 4 entri yang sama, default *Install Bentara OS* setelah 10 detik |
 | 1.3 | Instalasi berjalan | Bahasa, keyboard, zona waktu, mirror **tidak** ditanyakan |
-| 1.4 | ⚠️ Pilih NIC | Hanya bila >1 NIC: daftar NIC muncul, pilih NIC manajemen |
-| 1.5 | ⚠️ Jaringan | Ditanya **IP address**, gateway, name server. Isi IP tetap fwos, mis. `192.168.1.50/24` |
+| 1.4 | ⚠️ Pilih interface | Hanya bila >1 NIC: layar *Management interface* (nama + MAC), lalu *How is the IP address set?* Manual/DHCP. Debian **tidak** menanyakan NIC lagi |
+| 1.5 | ⚠️ Jaringan | Manual: ditanya **IP address**, gateway, name server. Isi IP tetap fwos, mis. `192.168.1.50/24` |
 | 1.6 | ⚠️ Password root | **Ditanyakan** (dua kali) |
 | 1.7 | ⚠️ Akses manajemen | Layar "Jaringan yang boleh mengakses SSH dan panel web fwos" muncul, terisi subnet IP tadi. Isian `bogus` → pesan "Isian tidak valid", ditanya ulang |
 | 1.8 | ⚠️ Password panel | Ditanya dua kali; < 10 karakter atau beda → pesan error, ditanya ulang |
@@ -30,9 +30,20 @@ Jika ada yang gagal, kirim: langkah ke berapa, foto/salinan layar, dan output pe
 | 1.13 | ⚠️ Pertanyaan lain | Catat **setiap** layar yang muncul selain di atas (mode priority=high bisa memunculkan pertanyaan tak terduga) |
 | 1.14 | Selesai | Reboot otomatis ke sistem terpasang (lepas ISO bila boot ke installer lagi) |
 
-Entri *Install Bentara OS, IP dari DHCP*: langkah 1.5 dilewati, IP dari DHCP dipakai.
+Pilihan *DHCP* di 1.4: langkah 1.5 dilewati, IP dari DHCP dipakai.
 
-Pertanyaan pertama installer *VLAN ID jaringan manajemen*: kosong → instalasi biasa tanpa VLAN; isi ID (NIC VM diberi tag di bridge VLAN-aware, atau port switch trunk) → lanjut pilih NIC, IP, gateway, DNS tanpa ditanya VLAN lagi; huruf atau 5000 ditolak dengan pesan; setelah reboot `ip -d link` menunjukkan `ens18.<id>` dengan IP tadi, panel bisa dibuka lewat VLAN itu, dan Jaringan → interface `mgmt` menampilkan VLAN tersebut. ⚠️ belum pernah diuji di VM.
+Entri **Network Configuration** (⚠️ belum pernah diuji di VM; VM uji dengan 3 NIC VirtIO, `net0` tanpa tag di bridge VLAN-aware):
+
+| # | Cek | Harapan |
+|---|---|---|
+| N.1 | Menu muncul setelah deteksi NIC | *Network Configuration*, "Configured so far: none ...", 5 pilihan, *Finish and continue* terpilih |
+| N.2 | Add LACP bond → centang `ens18`, `ens19` | Kembali ke menu, tertulis `bond0 (LACP bond of ens18+ens19)` |
+| N.3 | Add VLAN → `bond0`, ID `abc` lalu `20` | `abc` ditolak dengan pesan; lalu `bond0.20 (VLAN 20 on bond0)` |
+| N.4 | Add bridge → `ens20` | `br0 (bridge of ens20)`, tanpa pesan "bridge driver could not be loaded" |
+| N.5 | Remove → `bond0` | Ditolak: "bond0 is used by bond0.20" |
+| N.6 | Finish → Management interface | Daftar `bond0.20`, `br0`, `bond0` (ens18/19/20 tidak ada); pilih `bond0.20`; *Go Back* membuka menu lagi |
+| N.7 | Manual, IP di VLAN 20 | Instalasi lanjut seperti biasa, paket terunduh lewat VLAN |
+| N.8 | Setelah reboot | `ip -d link`: `bond0` mode 802.3ad dengan ens18+ens19, `bond0.20` ber-IP tadi, `br0` dengan ens20; panel → Jaringan → Bond & bridge menampilkan bond0 dan br0, interface `mgmt` = bond0 VLAN 20 |
 
 Setelah ISO offline terpasang: `apt-cache policy suricata` dan `cat /etc/apt/sources.list.d/debian.sources` → sumber online `deb.debian.org` sudah terisi untuk update nanti.
 

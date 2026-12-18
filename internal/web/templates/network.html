@@ -45,7 +45,7 @@
   <div class="grid">
     <label>Nama <small class="muted">huruf kecil, mis. upstream</small>
       <input name="name" value="{{.Name}}" required pattern="[a-z][a-z0-9_\-]{0,30}"></label>
-    <label>Device <small class="muted">NIC di VM, mis. ens18</small>
+    <label>Device <small class="muted">NIC, bond atau bridge, mis. ens18, bond0</small>
       <input name="dev" value="{{.Dev}}" required list="nics" pattern="[a-zA-Z0-9_.\-]{1,15}"></label>
     <label>VLAN <small class="muted">0 = tanpa VLAN; isi jika tag tidak diset di Proxmox</small>
       <input name="vlan" type="number" min="0" max="4094" value="{{.VLAN}}"></label>
@@ -61,7 +61,54 @@
 </form>
 </details>
 {{end}}
-<datalist id="nics">{{range $d.NICs}}<option value="{{.Dev}}">{{.MAC}}</option>{{end}}</datalist>
+<datalist id="nics">{{range $d.NICs}}{{if not .Used}}<option value="{{.Dev}}">{{.MAC}}</option>{{end}}{{end}}{{range $d.LinkDevs}}<option value="{{.}}">bond/bridge</option>{{end}}</datalist>
+
+<section class="panel" id="links">
+<div class="panel-head"><h2 class="panel-title">Bond &amp; bridge</h2>
+  <span class="row"><a class="btn ghost" href="/network?add=bond#link-form">Tambah bond (LACP)</a><a class="btn ghost" href="/network?add=bridge#link-form">Tambah bridge</a></span></div>
+<p class="panel-note muted">Bond menggabungkan beberapa NIC menjadi satu link (LACP 802.3ad, atau active-backup untuk switch tanpa LACP); bridge menyatukan NIC atau bond dalam satu jaringan layer 2. Pakai namanya (mis. <code>bond0</code>, <code>br0</code>) sebagai <b>Device</b> interface di atas, dengan atau tanpa VLAN. Berlaku setelah Terapkan, tanpa reboot.</p>
+<div class="table-wrap flush"><table>
+<thead><tr><th>Nama</th><th>Jenis</th><th>Anggota</th><th>Dipakai oleh</th><th></th></tr></thead>
+<tbody>
+{{range $d.Links}}
+<tr>
+  <td><b><code>{{.Name}}</code></b></td>
+  <td>{{if eq .Kind "bond"}}Bond {{if eq .Mode "802.3ad"}}LACP{{else}}{{.Mode}}{{end}}{{else}}Bridge{{if .STP}} <small class="muted">STP</small>{{end}}{{end}}</td>
+  <td>{{range .Members}}<code>{{.}}</code> {{end}}</td>
+  <td>{{range .UsedBy}}<span class="tag">{{.}}</span> {{else}}<span class="muted">belum dipakai</span>{{end}}</td>
+  <td class="ops">
+    <a class="btn ghost ico" href="/network?link={{.Name}}#link-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a>
+    <form method="post" action="/network/links/delete" data-confirm="Hapus {{.Name}}? Anggotanya kembali menjadi NIC biasa.">
+      <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form>
+  </td>
+</tr>
+{{else}}<tr><td colspan="5" class="muted">Belum ada bond atau bridge.</td></tr>{{end}}
+</tbody></table></div>
+{{with $d.Link}}{{if .Kind}}
+<form id="link-form" class="form panel-foot" method="post" action="/network/links/save">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <input type="hidden" name="kind" value="{{.Kind}}">
+  <input type="hidden" name="orig" value="{{if $d.LinkFound}}{{.Name}}{{end}}">
+  <h3>{{if $d.LinkFound}}Edit {{.Name}}{{else if eq .Kind "bond"}}Tambah bond{{else}}Tambah bridge{{end}}</h3>
+  <div class="grid">
+    <label>Nama <small class="muted">mis. {{if eq .Kind "bond"}}bond0{{else}}br0{{end}}</small>
+      <input name="name" value="{{.Name}}" required pattern="[a-zA-Z0-9_\-]{1,15}"></label>
+    {{if eq .Kind "bond"}}
+    <label>Mode
+      <select name="mode">{{$m := .Mode}}{{range $d.BondModes}}<option value="{{.}}" {{if eq . $m}}selected{{end}}>{{if eq . "802.3ad"}}LACP (802.3ad){{else}}active-backup (tanpa setting switch){{end}}</option>{{end}}</select></label>
+    {{else}}
+    <label class="check"><input type="checkbox" name="stp" {{if .STP}}checked{{end}}> STP (cegah loop bila ada jalur ganda)</label>
+    {{end}}
+    <fieldset class="wide"><legend>Anggota</legend>
+      {{$mem := .Members}}{{range $d.LinkChoices}}<label class="check"><input type="checkbox" name="members" value="{{.}}" {{if has $mem .}}checked{{end}}> <code>{{.}}</code></label>{{else}}<span class="muted">Tidak ada NIC terdeteksi; tulis di bawah.</span>{{end}}
+      <label class="wide">Anggota lain <small class="muted">nama device, pisahkan koma (NIC yang belum terdeteksi)</small><input name="members_extra"></label>
+    </fieldset>
+  </div>
+  <p class="muted">NIC anggota tidak bisa dipakai langsung sebagai interface; alamat IP dipasang di {{if eq .Kind "bond"}}bond{{else}}bridge{{end}}-nya. Jika Anda terhubung ke panel lewat salah satu anggota, pindahkan interface-nya ke {{.Name}} dalam perubahan yang sama.</p>
+  <div class="row"><button>Simpan</button><a class="btn ghost" href="/network">Batal</a></div>
+</form>
+{{end}}{{end}}
+</section>
 <datalist id="zones">{{range $d.Zones}}<option value="{{.}}">{{end}}</datalist>
 
 <section class="panel">

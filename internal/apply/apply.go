@@ -76,9 +76,12 @@ type Applier struct {
 
 	mu sync.Mutex
 	// oldLinks are the interfaces fwos's .netdev files created before the
-	// files were replaced; activate deletes those no longer configured
-	// (networkd never removes a netdev itself).
-	oldLinks []string
+	// files were replaced, with the file's text; activate deletes those no
+	// longer configured or changed (networkd never removes or updates an
+	// existing netdev itself). oldMembers maps each bond/bridge member to
+	// its master then, so members taken out are released.
+	oldLinks   map[string]string
+	oldMembers map[string]string
 }
 
 func New(self string) *Applier {
@@ -376,7 +379,7 @@ func (a *Applier) install(files render.Files) error {
 }
 
 func (a *Applier) removeOwned() error {
-	a.oldLinks = a.netdevLinks()
+	a.oldLinks, a.oldMembers = a.netdevLinks(), a.linkMembers()
 	files, err := a.installed()
 	if err != nil {
 		return err
@@ -394,7 +397,7 @@ func (a *Applier) removeOwned() error {
 // restoreFiles replaces every fwos-owned file with the snapshot. Files that
 // did not exist at snapshot time are removed.
 func (a *Applier) restoreFiles() error {
-	a.oldLinks = a.netdevLinks()
+	a.oldLinks, a.oldMembers = a.netdevLinks(), a.linkMembers()
 	owned, err := a.installed()
 	if err != nil {
 		return err
@@ -471,16 +474,28 @@ func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP, prevQoS, prevHA, p
 			return err
 		}
 	}
-	if err := a.Run("networkctl", "reload"); err != nil {
-		return err
-	}
-	cur := a.netdevLinks()
-	for _, l := range a.oldLinks {
-		if !slices.Contains(cur, l) {
+	// A changed bond or bridge (mode, STP) is recreated by networkd, and a
+	// NIC taken out of one is released, before networkd reconfigures.
+	cur, members := a.netdevLinks(), a.linkMembers()
+	for _, l := range sortedKeys(a.oldLinks) {
+		if body, ok := cur[l]; ok && body != a.oldLinks[l] {
 			a.Run("ip", "link", "del", l)
 		}
 	}
-	a.oldLinks = nil
+	for _, m := range sortedKeys(a.oldMembers) {
+		if members[m] != a.oldMembers[m] {
+			a.Run("ip", "link", "set", "dev", m, "nomaster")
+		}
+	}
+	if err := a.Run("networkctl", "reload"); err != nil {
+		return err
+	}
+	for _, l := range sortedKeys(a.oldLinks) {
+		if _, ok := cur[l]; !ok {
+			a.Run("ip", "link", "del", l)
+		}
+	}
+	a.oldLinks, a.oldMembers = nil, nil
 	if err := a.activateWG(prevWG); err != nil {
 		return err
 	}
@@ -939,10 +954,11 @@ var MemTotalMB = func() int {
 	return 0
 }
 
-// netdevLinks lists the interface names fwos's .netdev files define.
-func (a *Applier) netdevLinks() []string {
+// netdevLinks maps the interface names fwos's .netdev files define to the
+// file's text.
+func (a *Applier) netdevLinks() map[string]string {
 	files, _ := filepath.Glob(a.p("etc/systemd/network/" + render.NetworkdPrefix + "*.netdev"))
-	var names []string
+	names := map[string]string{}
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
@@ -950,9 +966,46 @@ func (a *Applier) netdevLinks() []string {
 		}
 		for _, line := range strings.Split(string(b), "\n") {
 			if v, ok := strings.CutPrefix(strings.TrimSpace(line), "Name="); ok && v != "" {
-				names = append(names, v)
+				names[v] = string(b)
 			}
 		}
 	}
 	return names
+}
+
+// linkMembers maps each device fwos's .network files put into a bond or
+// bridge to that master.
+func (a *Applier) linkMembers() map[string]string {
+	files, _ := filepath.Glob(a.p("etc/systemd/network/" + render.NetworkdPrefix + "*.network"))
+	members := map[string]string{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var dev, master string
+		for _, line := range strings.Split(string(b), "\n") {
+			line = strings.TrimSpace(line)
+			if v, ok := strings.CutPrefix(line, "Name="); ok {
+				dev = v
+			} else if v, ok := strings.CutPrefix(line, "Bond="); ok {
+				master = v
+			} else if v, ok := strings.CutPrefix(line, "Bridge="); ok {
+				master = v
+			}
+		}
+		if dev != "" && master != "" {
+			members[dev] = master
+		}
+	}
+	return members
+}
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
 }

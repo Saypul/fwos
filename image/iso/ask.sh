@@ -29,7 +29,7 @@ while :; do
 	if allow=$(/fwos/fwctl netcheck "$RET" 2>/dev/null); then
 		break
 	fi
-	fail "\"$RET\" bukan jaringan CIDR yang valid, mis. 192.168.1.0/24."
+	fail "\"$RET\" is not a valid CIDR network, e.g. 192.168.1.0/24."
 done
 
 while :; do
@@ -45,9 +45,9 @@ while :; do
 	db_get fwos/web-password-again
 	p2=$RET
 	if [ ${#p1} -lt 10 ]; then
-		fail "Password terlalu pendek: minimal 10 karakter."
+		fail "The password is too short: at least 10 characters."
 	elif [ "$p1" != "$p2" ]; then
-		fail "Kedua password tidak sama. Silakan ulangi."
+		fail "The two passwords differ. Please try again."
 	else
 		break
 	fi

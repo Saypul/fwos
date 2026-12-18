@@ -22,6 +22,9 @@ func detectNICs(c *config.Config) []nic {
 	var res []nic
 	for _, n := range netinfo.Physical() {
 		used := slices.ContainsFunc(c.Interfaces, func(i config.Interface) bool { return i.Dev == n.Dev })
+		if m, _ := c.Master(n.Dev); m != "" {
+			used = true
+		}
 		res = append(res, nic{n, used})
 	}
 	return res
@@ -83,9 +86,42 @@ func (s *Server) networkPage(w http.ResponseWriter, r *http.Request) {
 			editRoute = c.Routes[i]
 		}
 	}
+	link, linkFound := linkEdit(c, r)
+	// Member choices: detected NICs plus, for a bridge, the bonds; members
+	// already configured stay listed even when not detected.
+	// Only devices not already taken by an interface or another link.
+	free := func(dev string) bool {
+		m, _ := c.Master(dev)
+		return (m == "" || m == link.Name) &&
+			!slices.ContainsFunc(c.Interfaces, func(i config.Interface) bool { return i.Dev == dev })
+	}
+	var choices []string
+	for _, n := range netinfo.Physical() {
+		if free(n.Dev) {
+			choices = append(choices, n.Dev)
+		}
+	}
+	if link.Kind == "bridge" {
+		for _, b := range c.Bonds {
+			if free(b.Name) {
+				choices = append(choices, b.Name)
+			}
+		}
+	}
+	for _, m := range link.Members {
+		if !slices.Contains(choices, m) {
+			choices = append(choices, m)
+		}
+	}
+	var devs2 []string
+	for _, l := range linkRows(c) {
+		devs2 = append(devs2, l.Name)
+	}
 	s.render(w, r, "network", c, map[string]any{
 		"Interfaces": ifaces, "Routes": routes, "NICs": detectNICs(c), "Zones": c.Zones(),
 		"Edit": edit, "EditRoute": editRoute, "Yours": yours,
+		"Links": linkRows(c), "Link": link, "LinkFound": linkFound, "LinkChoices": choices,
+		"LinkDevs": devs2, "BondModes": config.BondModes,
 	})
 }
 
@@ -186,5 +222,142 @@ func (s *Server) systemSave(w http.ResponseWriter, r *http.Request) {
 		c.System.Hostname = strings.TrimSpace(r.PostFormValue("hostname"))
 		c.System.DNS = fields(r.PostFormValue("dns"))
 		return nil
+	})
+}
+
+// linkRow is a bond or bridge in the panel's table.
+type linkRow struct {
+	Kind, Name, Mode string
+	Members          []string
+	STP              bool
+	UsedBy           []string // interfaces (and the bridge) that use it
+}
+
+func linkRows(c *config.Config) []linkRow {
+	usedBy := func(name string) []string {
+		var u []string
+		for _, i := range c.Interfaces {
+			if i.Dev == name {
+				u = append(u, i.Name)
+			}
+		}
+		if m, _ := c.Master(name); m != "" {
+			u = append(u, m)
+		}
+		return u
+	}
+	var rows []linkRow
+	for _, b := range c.Bonds {
+		rows = append(rows, linkRow{Kind: "bond", Name: b.Name, Mode: b.BondMode(), Members: b.Members, UsedBy: usedBy(b.Name)})
+	}
+	for _, b := range c.Bridges {
+		rows = append(rows, linkRow{Kind: "bridge", Name: b.Name, Members: b.Members, STP: b.STP, UsedBy: usedBy(b.Name)})
+	}
+	return rows
+}
+
+// linkEdit fills the bond/bridge form: an existing one from ?link=, or a
+// new one of the kind in ?add=.
+func linkEdit(c *config.Config, r *http.Request) (linkRow, bool) {
+	q := r.URL.Query()
+	for _, l := range linkRows(c) {
+		if l.Name == q.Get("link") {
+			return l, true
+		}
+	}
+	switch q.Get("add") {
+	case "bond":
+		return linkRow{Kind: "bond", Name: nextLinkName(c, "bond"), Mode: "802.3ad"}, false
+	case "bridge":
+		return linkRow{Kind: "bridge", Name: nextLinkName(c, "br")}, false
+	}
+	return linkRow{}, false
+}
+
+func nextLinkName(c *config.Config, prefix string) string {
+	for n := 0; ; n++ {
+		name := fmt.Sprintf("%s%d", prefix, n)
+		if c.Iface(name) == nil && !slices.ContainsFunc(c.Bonds, func(b config.Bond) bool { return b.Name == name }) &&
+			!slices.ContainsFunc(c.Bridges, func(b config.Bridge) bool { return b.Name == name }) {
+			return name
+		}
+	}
+}
+
+func (s *Server) linkSave(w http.ResponseWriter, r *http.Request) {
+	r.ParseForm()
+	f := r.PostFormValue
+	kind, name, orig := f("kind"), strings.TrimSpace(f("name")), f("orig")
+	var members []string
+	for _, m := range r.PostForm["members"] {
+		if m = strings.TrimSpace(m); m != "" && !slices.Contains(members, m) {
+			members = append(members, m)
+		}
+	}
+	members = append(members, fields(f("members_extra"))...)
+	s.mutate(w, r, "/network", func(c *config.Config) error {
+		switch kind {
+		case "bond":
+			mode := f("mode")
+			if mode == "802.3ad" {
+				mode = ""
+			}
+			c.Bonds = putNamed(c.Bonds, orig, config.Bond{Name: name, Members: members, Mode: mode}, func(b config.Bond) string { return b.Name })
+		case "bridge":
+			c.Bridges = putNamed(c.Bridges, orig, config.Bridge{Name: name, Members: members, STP: f("stp") != ""}, func(b config.Bridge) string { return b.Name })
+		default:
+			return fmt.Errorf("jenis %q tidak dikenal", kind)
+		}
+		if orig != "" && orig != name {
+			// Renamed: interfaces and a bridge that used it follow along.
+			for i := range c.Interfaces {
+				if c.Interfaces[i].Dev == orig {
+					c.Interfaces[i].Dev = name
+				}
+			}
+			for i := range c.Bridges {
+				for j, m := range c.Bridges[i].Members {
+					if m == orig {
+						c.Bridges[i].Members[j] = name
+					}
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// putNamed replaces the item called orig in place, or appends v when orig
+// is empty or not found.
+func putNamed[T any](list []T, orig string, v T, name func(T) string) []T {
+	if i := slices.IndexFunc(list, func(x T) bool { return name(x) == orig }); orig != "" && i >= 0 {
+		list[i] = v
+		return list
+	}
+	return append(list, v)
+}
+
+// removeLink drops a bond or bridge from the config.
+func removeLink(c *config.Config, name string) error {
+	if i := slices.IndexFunc(c.Bonds, func(b config.Bond) bool { return b.Name == name }); i >= 0 {
+		c.Bonds = slices.Delete(c.Bonds, i, i+1)
+		return nil
+	}
+	if i := slices.IndexFunc(c.Bridges, func(b config.Bridge) bool { return b.Name == name }); i >= 0 {
+		c.Bridges = slices.Delete(c.Bridges, i, i+1)
+		return nil
+	}
+	return fmt.Errorf("%s tidak ditemukan", name)
+}
+
+func (s *Server) linkDelete(w http.ResponseWriter, r *http.Request) {
+	name := r.PostFormValue("name")
+	s.mutate(w, r, "/network", func(c *config.Config) error {
+		for _, l := range linkRows(c) {
+			if l.Name == name && len(l.UsedBy) > 0 {
+				return fmt.Errorf("%s masih dipakai oleh %s; ubah atau hapus itu dulu", name, strings.Join(l.UsedBy, ", "))
+			}
+		}
+		return removeLink(c, name)
 	})
 }

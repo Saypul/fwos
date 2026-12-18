@@ -228,6 +228,7 @@ func initCmd(a *apply.Applier, allow string) error {
 	p := netip.MustParsePrefix(d.Addr)
 	ans := setup.Answers{Dev: d.Dev, VLAN: d.VLAN, Addr: d.Addr, Gateway: d.Gateway, DNS: d.DNS,
 		MgmtAllow: strings.FieldsFunc(allow, func(r rune) bool { return r == ',' || r == ' ' })}
+	d.Links(&ans)
 	if len(ans.DNS) == 0 && ans.Gateway != "" {
 		ans.DNS = []string{ans.Gateway}
 	}

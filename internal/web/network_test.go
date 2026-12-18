@@ -108,3 +108,72 @@ func TestNetworkMarksYourInterface(t *testing.T) {
 		t.Error("delete confirm for your own interface lacks a warning")
 	}
 }
+
+func TestBondBridgePanel(t *testing.T) {
+	ts, cl, a := newTestServer(t)
+	page := body(t)(cl.PostForm(ts.URL+"/login", url.Values{"password": {"correct-horse-battery"}}))
+	csrf := csrfRe.FindStringSubmatch(page)[1]
+	post := func(path string, v url.Values) string {
+		t.Helper()
+		v.Set("csrf", csrf)
+		return body(t)(cl.PostForm(ts.URL+path, v))
+	}
+	get := func(path string, want ...string) {
+		t.Helper()
+		page := body(t)(cl.Get(ts.URL + path))
+		for _, w := range want {
+			if !strings.Contains(page, w) {
+				t.Errorf("%s lacks %q", path, w)
+			}
+		}
+	}
+	cand := func() *config.Config {
+		c, err := config.Load(a.CandidatePath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	get("/network", "Bond &amp; bridge", "Belum ada bond atau bridge", "Tambah bond (LACP)")
+	get("/network?add=bond", `name="name" value="bond0"`, "LACP (802.3ad)", `name="kind" value="bond"`)
+	if p := post("/network/links/save", url.Values{"kind": {"bond"}, "name": {"bond0"}, "mode": {"802.3ad"},
+		"members": {"ens20"}, "members_extra": {"ens21"}}); strings.Contains(p, "flash err") {
+		t.Fatalf("add bond: %s", p[strings.Index(p, "flash err"):][:300])
+	}
+	if b := cand().Bonds; len(b) != 1 || b[0].Mode != "" || !slices.Equal(b[0].Members, []string{"ens20", "ens21"}) {
+		t.Fatalf("bonds = %+v", b)
+	}
+	post("/network/interfaces/save", url.Values{"name": {"kantor"}, "dev": {"bond0"}, "vlan": {"20"}, "zone": {"kantor"}, "addresses": {"10.20.0.1/24"}})
+	get("/network", "Bond LACP", "<code>ens21</code>", `<span class="tag">kantor</span>`)
+	get("/network?add=bridge", `value="br0"`, "STP")
+
+	// Rename and switch to active-backup: the interface follows.
+	get("/network?link=bond0", "Edit bond0", `name="orig" value="bond0"`, `value="ens21" checked`)
+	post("/network/links/save", url.Values{"kind": {"bond"}, "orig": {"bond0"}, "name": {"uplink0"}, "mode": {"active-backup"}, "members": {"ens20", "ens21"}})
+	c := cand()
+	if len(c.Bonds) != 1 || c.Bonds[0].Name != "uplink0" || c.Bonds[0].Mode != "active-backup" || c.Iface("kantor").Dev != "uplink0" {
+		t.Fatalf("rename: bonds %+v, kantor %+v", c.Bonds, c.Iface("kantor"))
+	}
+
+	// The interface sits on the bond, so the bond cannot join a bridge.
+	if p := post("/network/links/save", url.Values{"kind": {"bridge"}, "name": {"br0"}, "members": {"uplink0"}}); !strings.Contains(p, "member of br0") {
+		t.Error("bridging a bond that carries an interface must be refused")
+	}
+	if p := post("/network/links/delete", url.Values{"name": {"uplink0"}}); !strings.Contains(p, "masih dipakai oleh kantor") {
+		t.Error("deleting a bond in use must be refused")
+	}
+	post("/network/interfaces/delete", url.Values{"name": {"kantor"}})
+	post("/network/links/save", url.Values{"kind": {"bridge"}, "name": {"br0"}, "members": {"uplink0"}, "stp": {"on"}})
+	if b := cand().Bridges; len(b) != 1 || !b[0].STP {
+		t.Fatalf("bridges = %+v", b)
+	}
+	if p := post("/network/links/delete", url.Values{"name": {"uplink0"}}); !strings.Contains(p, "masih dipakai oleh br0") {
+		t.Error("deleting a bond inside a bridge must be refused")
+	}
+	post("/network/links/delete", url.Values{"name": {"br0"}})
+	post("/network/links/delete", url.Values{"name": {"uplink0"}})
+	if c := cand(); len(c.Bonds)+len(c.Bridges) != 0 {
+		t.Errorf("left: %+v %+v", c.Bonds, c.Bridges)
+	}
+}

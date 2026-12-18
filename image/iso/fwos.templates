@@ -1,29 +1,74 @@
+Template: fwos/netconf
+Type: select
+Choices-C: done, vlan, bridge, bond, remove
+Choices: Finish and continue the installation, Add VLAN, Add bridge, Add LACP bond, Remove a configuration
+Description: Network Configuration
+ Configured so far: ${CURRENT}
+ .
+ Create the VLANs, bridges and LACP bonds the management network needs,
+ then continue. They are created right away and kept on the installed
+ system (web panel: Network).
+
+Template: fwos/netconf-members
+Type: multiselect
+Choices: ${CHOICES}
+Description: Interfaces in the new ${WHAT}:
+ Select the interfaces to join (space to select, Enter to confirm).
+
+Template: fwos/netconf-parent
+Type: select
+Choices: ${CHOICES}
+Description: Interface that carries the VLAN:
+ The switch port on this interface must send the VLAN tagged (trunk).
+
+Template: fwos/netconf-vlan-id
+Type: string
+Description: VLAN ID (1-4094):
+
+Template: fwos/netconf-delete
+Type: select
+Choices: ${CHOICES}
+Description: Configuration to remove:
+
+Template: fwos/mgmt-iface
+Type: select
+Choices: ${CHOICES}
+Description: Management interface:
+ Bentara OS is managed (SSH and web panel) through this interface. Choose
+ Go Back to open Network Configuration (VLAN, bridge, LACP bond).
+
+Template: fwos/ip-method
+Type: select
+Choices-C: manual, dhcp
+Choices: Manual, DHCP
+Default: manual
+Description: How is the IP address set?
+ Manual: enter the IP address with its subnet (e.g. 192.168.1.50/24), the
+ gateway and the DNS server. DHCP: take them from the DHCP server; the
+ address is then kept as the fixed IP of Bentara OS.
+
 Template: fwos/mgmt-allow
 Type: string
-Description: Jaringan yang boleh mengakses SSH dan panel web Bentara OS:
- IP yang baru Anda isi menjadi IP tetap perangkat ini. SSH dan panel web
- (https://<ip>:8443) hanya bisa dibuka dari jaringan di bawah ini.
+Description: Networks allowed to manage Bentara OS:
+ The IP address you just entered becomes the fixed IP of this device. SSH
+ and the web panel (https://<ip>:8443) can only be reached from the
+ networks below.
  .
- Tulis dalam format CIDR, pisahkan dengan koma bila lebih dari satu.
- Contoh: 192.168.1.0/24, 10.10.0.0/16. Isi 0.0.0.0/0 untuk semua.
+ Use CIDR notation, separated by commas. Example: 192.168.1.0/24,
+ 10.10.0.0/16. Enter 0.0.0.0/0 to allow everyone.
 
 Template: fwos/web-password
 Type: password
-Description: Password admin panel web Bentara OS:
- Dipakai untuk login ke panel web. Minimal 10 karakter.
- Password root (untuk console dan SSH) tetap yang tadi Anda isi.
+Description: Bentara OS web panel admin password:
+ Used to log in to the web panel. At least 10 characters. The root
+ password (console and SSH) stays the one you entered before.
 
 Template: fwos/web-password-again
 Type: password
-Description: Ulangi password admin panel web:
- Ketik ulang password yang sama untuk memastikan tidak salah ketik.
+Description: Re-enter the web panel password:
+ Type the same password again to make sure it has no typo.
 
 Template: fwos/error
 Type: error
-Description: Isian tidak valid
+Description: Bentara OS
  ${MSG}
-
-Template: fwos/vlan-id
-Type: string
-Description: VLAN ID jaringan manajemen (kosongkan bila tanpa VLAN):
- Isi 1-4094 bila NIC terhubung ke port trunk.

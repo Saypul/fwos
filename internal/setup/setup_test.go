@@ -199,3 +199,24 @@ func TestWizardInstallerVLAN(t *testing.T) {
 		}
 	}
 }
+
+func TestWizardInstallerBond(t *testing.T) {
+	// The installer's bond shares its MAC with ens19; the wizard still
+	// offers bond0 and keeps the bond.
+	e, out, a := env(t, strings.Repeat("\n", 6)+"y\n", "password-123", "password-123")
+	e.Detected = Detected{Dev: "bond0", VLAN: 20, MAC: "bc:24:11:00:00:02", Addr: "10.20.0.5/24", Gateway: "10.20.0.1", DNS: []string{"1.1.1.1"},
+		Bonds: []config.Bond{{Name: "bond0", Members: []string{"ens18", "ens19"}}}}
+	if err := Run(e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	c, err := config.Load(a.RunningPath())
+	if err != nil {
+		t.Fatalf("not applied: %v\n%s", err, out)
+	}
+	if i := c.Interfaces[0]; i.Device() != "bond0.20" || len(c.Bonds) != 1 {
+		t.Errorf("interface %+v bonds %+v", i, c.Bonds)
+	}
+	if !strings.Contains(out.String(), "bond bond0 (802.3ad): ens18 + ens19") {
+		t.Errorf("summary lacks the bond\n%s", out)
+	}
+}

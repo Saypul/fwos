@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -29,6 +30,10 @@ type Answers struct {
 	Dev, Addr, Gateway string
 	VLAN               int // 0 = untagged
 	MgmtAllow, DNS     []string
+	// Bonds and bridges made in the installer's Network Configuration;
+	// Dev may be one of them.
+	Bonds   []config.Bond
+	Bridges []config.Bridge
 }
 
 // Build turns the answers into a complete config with fwos defaults:
@@ -38,6 +43,8 @@ func Build(a Answers) (*config.Config, error) {
 		System:     config.System{Hostname: brand.Hostname, DNS: a.DNS},
 		Management: config.Management{Allow: []string{"admin"}, SSH: true, WebPort: 8443},
 		Interfaces: []config.Interface{{Name: "mgmt", Dev: a.Dev, VLAN: a.VLAN, Zone: "mgmt", Addresses: []string{a.Addr}}},
+		Bonds:      a.Bonds,
+		Bridges:    a.Bridges,
 		Objects: []config.Object{
 			{Name: "admin", Addresses: a.MgmtAllow, Comment: "boleh mengakses panel dan SSH"},
 		},
@@ -72,6 +79,34 @@ type Detected struct {
 	Dev, MAC, Addr, Gateway string
 	VLAN                    int // the installer ran on Dev.VLAN
 	DNS                     []string
+	Bonds                   []config.Bond
+	Bridges                 []config.Bridge
+}
+
+// IsLink reports whether dev is a bond or bridge made in the installer.
+func (d Detected) IsLink(dev string) bool {
+	return slices.ContainsFunc(d.Bonds, func(b config.Bond) bool { return b.Name == dev }) ||
+		slices.ContainsFunc(d.Bridges, func(b config.Bridge) bool { return b.Name == dev })
+}
+
+// Links copies the installer's bonds and bridges into a, unless the
+// chosen device is a member of one (then the plain NIC is meant).
+func (d Detected) Links(a *Answers) {
+	c := config.Config{Bonds: d.Bonds, Bridges: d.Bridges}
+	if m, _ := c.Master(a.Dev); m != "" {
+		return
+	}
+	a.Bonds, a.Bridges = d.Bonds, d.Bridges
+}
+
+// splitVLAN splits the installer's <parent>.<id> interface name.
+func splitVLAN(v string) (string, int) {
+	if parent, id, ok := strings.Cut(v, "."); ok {
+		if n, err := strconv.Atoi(id); err == nil && n >= 1 && n <= 4094 && parent != "" {
+			return parent, n
+		}
+	}
+	return v, 0
 }
 
 // LoadDetected reads the KEY=value file written at install time; a
@@ -82,16 +117,30 @@ func LoadDetected(path string) Detected {
 	if err != nil {
 		return d
 	}
+	var mgmt string
 	for _, line := range strings.Split(string(b), "\n") {
 		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
 		switch k {
 		case "DEV":
 			// The installer names a VLAN interface <parent>.<id>.
-			d.Dev = v
-			if parent, id, ok := strings.Cut(v, "."); ok {
-				if n, err := strconv.Atoi(id); err == nil && n >= 1 && n <= 4094 && parent != "" {
-					d.Dev, d.VLAN = parent, n
+			d.Dev, d.VLAN = splitVLAN(v)
+		case "MGMT":
+			// Network Configuration's choice, when the installer had to
+			// stand in for it with another device.
+			mgmt = v
+		case "BOND":
+			// BOND=<name> <mode> <member>,<member>
+			if f := strings.Fields(v); len(f) == 3 {
+				mode := f[1]
+				if mode == "802.3ad" {
+					mode = ""
 				}
+				d.Bonds = append(d.Bonds, config.Bond{Name: f[0], Mode: mode, Members: strings.Split(f[2], ",")})
+			}
+		case "BRIDGE":
+			// BRIDGE=<name> <member>,<member>
+			if f := strings.Fields(v); len(f) == 2 {
+				d.Bridges = append(d.Bridges, config.Bridge{Name: f[0], Members: strings.Split(f[1], ",")})
 			}
 		case "MAC":
 			d.MAC = strings.ToLower(v)
@@ -110,6 +159,9 @@ func LoadDetected(path string) Detected {
 				}
 			}
 		}
+	}
+	if mgmt != "" {
+		d.Dev, d.VLAN = splitVLAN(mgmt)
 	}
 	return d
 }
@@ -210,6 +262,9 @@ func (e Env) checkDev(optional bool) func(string) error {
 				return nil
 			}
 		}
+		if e.Detected.IsLink(v) {
+			return nil
+		}
 		return fmt.Errorf("NIC %q tidak ditemukan", v)
 	}
 }
@@ -303,6 +358,10 @@ func (e Env) questions() (Answers, error) {
 			defDev, defAddr = n.Dev, d.Addr
 		}
 	}
+	// A bond or bridge shares its MAC with a member NIC: keep its name.
+	if d.IsLink(d.Dev) {
+		defDev, defAddr = d.Dev, d.Addr
+	}
 	if defAddr == "" && d.MAC == "" && e.checkDev(false)(d.Dev) == nil {
 		defDev, defAddr = d.Dev, d.Addr
 	}
@@ -361,6 +420,7 @@ func (e Env) questions() (Answers, error) {
 	})
 	step(&mgmt, "Boleh akses SSH & panel dari (CIDR, 0.0.0.0/0 = semua)", p.Masked().String(), checkNets(false))
 	a.MgmtAllow, a.DNS = list(mgmt), list(dns)
+	d.Links(&a)
 	return a, err
 }
 
@@ -375,6 +435,12 @@ func (e Env) summary(a Answers) {
 		nic = fmt.Sprintf("%s VLAN %d", a.Dev, a.VLAN)
 	}
 	e.printf("  NIC %s  IP %s  gateway %s  DNS %s\n", nic, a.Addr, gw, strings.Join(a.DNS, ", "))
+	for _, b := range a.Bonds {
+		e.printf("  bond %s (%s): %s\n", b.Name, b.BondMode(), strings.Join(b.Members, " + "))
+	}
+	for _, b := range a.Bridges {
+		e.printf("  bridge %s: %s\n", b.Name, strings.Join(b.Members, " + "))
+	}
 	e.printf("  SSH & panel boleh dari %s\n", strings.Join(a.MgmtAllow, ", "))
 	e.printf("  blocklist Spamhaus + auto-ban aktif; VPN dan IDS nonaktif (aktifkan lewat web UI)\n\n")
 }

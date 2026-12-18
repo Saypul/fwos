@@ -67,6 +67,9 @@ if [ -n "$dev" ]; then
 				break
 			fi
 		done
+		# Bonds and bridges from Network Configuration (netconf.sh), and
+		# the management interface when the installer stood in for it.
+		cat "$SRC/netconf" 2>/dev/null || true
 	} > /etc/fwos/installer-net
 fi
 

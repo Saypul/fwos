@@ -384,16 +384,51 @@ func TestRemovedNetdevsAreDeleted(t *testing.T) {
 	if !slices.Contains(*calls, "ip link del "+vlan) {
 		t.Errorf("removed VLAN %s not deleted: %q", vlan, *calls)
 	}
-	for _, l := range a.netdevLinks() {
-		if l == vlan {
-			t.Error("netdev file of the removed VLAN kept")
-		}
+	if _, ok := a.netdevLinks()[vlan]; ok {
+		t.Error("netdev file of the removed VLAN kept")
 	}
 	*calls = nil
 	if err := a.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	if slices.Contains(*calls, "ip link del "+vlan) || !slices.Contains(a.netdevLinks(), vlan) {
+	if _, ok := a.netdevLinks()[vlan]; slices.Contains(*calls, "ip link del "+vlan) || !ok {
 		t.Errorf("rollback must restore the VLAN, not delete it: %q", *calls)
+	}
+}
+
+// networkd neither updates an existing bond nor releases a NIC taken out
+// of one: apply recreates a changed bond and frees removed members before
+// networkctl reload.
+func TestBondChangesAreApplied(t *testing.T) {
+	a, calls := setup(t)
+	c := example(t)
+	c.Bonds = []config.Bond{{Name: "bond0", Members: []string{"ens20", "ens21"}}}
+	if err := a.Apply(c, 0); err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(*calls, func(s string) bool { return strings.HasPrefix(s, "ip link") }) {
+		t.Fatalf("new bond: no ip link calls expected: %q", *calls)
+	}
+	c.Bonds[0].Mode = "active-backup"
+	c.Bonds[0].Members = []string{"ens20"}
+	*calls = nil
+	if err := a.Apply(c, 0); err != nil {
+		t.Fatal(err)
+	}
+	del := slices.Index(*calls, "ip link del bond0")
+	free := slices.Index(*calls, "ip link set dev ens21 nomaster")
+	reload := slices.Index(*calls, "networkctl reload")
+	if del < 0 || free < 0 || reload < del || reload < free {
+		t.Errorf("want bond0 deleted and ens21 released before reload: %q", *calls)
+	}
+	if slices.Contains(*calls, "ip link set dev ens20 nomaster") {
+		t.Error("ens20 stays in bond0")
+	}
+	*calls = nil
+	if err := a.Apply(c, 0); err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(*calls, func(s string) bool { return strings.HasPrefix(s, "ip link") }) {
+		t.Errorf("unchanged bond touched: %q", *calls)
 	}
 }
