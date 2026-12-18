@@ -15,8 +15,8 @@ Jika ada yang gagal, kirim: langkah ke berapa, foto/salinan layar, dan output pe
 
 | # | Cek | Harapan |
 |---|---|---|
-| 1.1 | Boot ISO (BIOS) | Splash biru Bentara OS, judul "Bentara OS installer", entri **Install Bentara OS** terpilih, jalan sendiri setelah 10 detik |
-| 1.2 | Boot ISO (UEFI) | Menu GRUB dengan splash Bentara dan 4 entri, default *Install Bentara OS* setelah 10 detik |
+| 1.1 | Boot ISO (BIOS) | Splash hitam Bentara OS, judul "Bentara OS installer", entri **Install Bentara OS** terpilih, jalan sendiri setelah 10 detik |
+| 1.2 | Boot ISO (UEFI) | Menu GRUB dengan splash Bentara dan 5 entri, default *Install Bentara OS* setelah 10 detik |
 | 1.3 | Instalasi berjalan | Bahasa, keyboard, zona waktu, mirror **tidak** ditanyakan |
 | 1.4 | ⚠️ Pilih NIC | Hanya bila >1 NIC: daftar NIC muncul, pilih NIC manajemen |
 | 1.5 | ⚠️ Jaringan | Ditanya **IP address**, gateway, name server. Isi IP tetap fwos, mis. `192.168.1.50/24` |
@@ -31,6 +31,8 @@ Jika ada yang gagal, kirim: langkah ke berapa, foto/salinan layar, dan output pe
 | 1.14 | Selesai | Reboot otomatis ke sistem terpasang (lepas ISO bila boot ke installer lagi) |
 
 Entri *Install Bentara OS, IP dari DHCP*: langkah 1.5 dilewati, IP dari DHCP dipakai.
+
+Entri *Install Bentara OS lewat VLAN (port trunk)* (NIC VM diberi tag di bridge VLAN-aware, atau port switch trunk): sebelum IP muncul pertanyaan **VLAN ID**; setelah reboot `ip -d link` menunjukkan `ens18.<id>` dengan IP tadi, panel bisa dibuka lewat VLAN itu, dan Jaringan → interface `mgmt` menampilkan VLAN tersebut. ⚠️ belum pernah diuji di VM.
 
 Setelah ISO offline terpasang: `apt-cache policy suricata` dan `cat /etc/apt/sources.list.d/debian.sources` → sumber online `deb.debian.org` sudah terisi untuk update nanti.
 

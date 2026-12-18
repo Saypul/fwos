@@ -140,7 +140,7 @@ Setelah terpasang, keduanya identik. Internet tetap dibutuhkan nanti untuk `apt 
    | 9 | Konfirmasi disk yang dihapus | periksa disknya, lalu *Yes* |
    | 10 | Lokasi boot loader (BIOS saja) | disk yang sama dengan langkah 8, mis. `/dev/sda` |
 
-   Setelah itu paket dipasang tanpa pertanyaan lagi. Entri menu *Install Bentara OS, IP dari DHCP* melewati langkah 2–4 dan memakai IP dari DHCP sebagai IP tetap (reservasikan di server DHCP).
+   Setelah itu paket dipasang tanpa pertanyaan lagi. Entri menu *Install Bentara OS, IP dari DHCP* melewati langkah 2–4 dan memakai IP dari DHCP sebagai IP tetap (reservasikan di server DHCP). Bila NIC manajemen tersambung ke **port trunk VLAN** (tag 802.1Q), pilih *Install Bentara OS lewat VLAN (port trunk)*: installer menanyakan **VLAN ID** (1–4094) sebelum IP; sistem terpasang memakai NIC itu dengan VLAN tersebut (di panel: interface `mgmt`, VLAN = ID tadi). Menu biasa tidak menanyakan VLAN.
 3. Mesin reboot dan fwos langsung aktif, tanpa wizard. Layar login console menampilkan:
    ```
    Panel web : https://192.168.1.50:8443

@@ -39,7 +39,7 @@ func env(t *testing.T, input string, secrets ...string) (Env, *bytes.Buffer, *ap
 func TestWizardInstallerDefaults(t *testing.T) {
 	// The installer's network is offered; accept every default, confirm,
 	// then a short password, a mismatch and finally a good one.
-	e, out, a := env(t, strings.Repeat("\n", 5)+"y\n", "short", "password-123", "password-124", "password-123", "password-123")
+	e, out, a := env(t, strings.Repeat("\n", 6)+"y\n", "short", "password-123", "password-124", "password-123", "password-123")
 	e.Detected = Detected{MAC: "bc:24:11:00:00:02", Addr: "192.168.1.50/24", Gateway: "192.168.1.1", DNS: []string{"1.1.1.1"}}
 	if err := Run(e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -78,20 +78,21 @@ func TestWizardInstallerDefaults(t *testing.T) {
 func TestWizardValidatesAndRetries(t *testing.T) {
 	input := strings.Join([]string{
 		"eth9", "ens18", // unknown NIC, then ok
+		"x", "0", // VLAN must be a number
 		"",                           // no installer address: must answer
 		"10.0.0.0/24", "10.0.0.5/24", // network address rejected
 		"10.9.9.9", "-", // gateway outside subnet, then none
 		"", "9.9.9.9", // DNS required without a gateway
 		"bogus", "0.0.0.0/0", // mgmt from anywhere
-		"n",                                // redo
-		"", "10.0.0.6/24", "", "", "", "y", // gateway defaults to .1 now
+		"n",                                    // redo
+		"", "", "10.0.0.6/24", "", "", "", "y", // gateway defaults to .1 now
 	}, "\n") + "\n"
 	e, out, a := env(t, input, "password-123", "password-123")
 	if err := Run(e); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	for _, want := range []string{`NIC "eth9" tidak ditemukan`, "itu alamat jaringan", "gateway harus di subnet 10.0.0.0/24",
-		"isi minimal satu DNS", `"bogus" bukan CIDR`, "gateway (tidak ada)", "-- Ringkasan --"} {
+		"isi minimal satu DNS", `"bogus" bukan CIDR`, "gateway (tidak ada)", "-- Ringkasan --", "isi angka 0-4094"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output missing %q\n%s", want, out)
 		}
@@ -121,6 +122,16 @@ func TestLoadDetected(t *testing.T) {
 	}
 	if d := LoadDetected(filepath.Join(t.TempDir(), "none")); d.Addr != "" {
 		t.Error("missing file must give no defaults")
+	}
+
+	// A VLAN interface of the installer is its parent NIC plus the VLAN.
+	os.WriteFile(p, []byte("DEV=ens18.100\nMAC=bc:24:11:00:00:01\nADDR=10.20.0.5/24\n"), 0o644)
+	if d := LoadDetected(p); d.Dev != "ens18" || d.VLAN != 100 || d.Addr != "10.20.0.5/24" {
+		t.Errorf("vlan detected = %+v", d)
+	}
+	os.WriteFile(p, []byte("DEV=ens18.0\n"), 0o644)
+	if d := LoadDetected(p); d.Dev != "ens18.0" || d.VLAN != 0 {
+		t.Errorf("vlan 0 accepted: %+v", d)
 	}
 
 	// Without a MAC the device name is used.
@@ -164,5 +175,27 @@ func TestBuildRejectsBrokenInput(t *testing.T) {
 		MgmtAllow: []string{"10.10.0.0/24"}, DNS: []string{"10.255.0.1"}})
 	if err == nil || !strings.Contains(err.Error(), "gateway is not inside any interface subnet") {
 		t.Errorf("unreachable gateway must fail: %v", err)
+	}
+}
+
+func TestWizardInstallerVLAN(t *testing.T) {
+	// Installed over VLAN 100 of the NIC with this MAC: NIC, VLAN and
+	// address are all offered, and the result is a tagged interface.
+	e, out, a := env(t, strings.Repeat("\n", 6)+"y\n", "password-123", "password-123")
+	e.Detected = Detected{Dev: "ens18", VLAN: 100, MAC: "bc:24:11:00:00:02", Addr: "10.20.0.5/24", Gateway: "10.20.0.1", DNS: []string{"1.1.1.1"}}
+	if err := Run(e); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	c, err := config.Load(a.RunningPath())
+	if err != nil {
+		t.Fatalf("not applied: %v\n%s", err, out)
+	}
+	if i := c.Interfaces[0]; i.Dev != "ens19" || i.VLAN != 100 || i.Device() != "ens19.100" || i.Addresses[0] != "10.20.0.5/24" {
+		t.Errorf("interface: %+v", i)
+	}
+	for _, want := range []string{"[100]", "NIC ens19 VLAN 100"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output missing %q\n%s", want, out)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"net/url"
 	"os"
 	"strings"
@@ -114,5 +115,29 @@ func TestRoutingSteps(t *testing.T) {
 	c, _ = config.Load(a.CandidatePath())
 	if n := c.Routing.BGP.Neighbors; len(n) != 1 || n[0].RemoteAS != 65003 || !n[0].Disabled {
 		t.Errorf("neighbors = %+v", n)
+	}
+}
+
+// With only BGP configured ospfd does not run and vtysh fails for OSPF
+// questions (FRR 10.3 on Debian 13: "ospfd is not running", exit 1);
+// that must not hide the BGP status.
+func TestRoutingStatusOnlyConfigured(t *testing.T) {
+	old := vtysh
+	defer func() { vtysh = old }()
+	var asked []string
+	vtysh = func(cmd string) ([]byte, error) {
+		asked = append(asked, cmd)
+		if strings.Contains(cmd, "ospf") {
+			return nil, errors.New("ospfd is not running")
+		}
+		return os.ReadFile("testdata/frr-bgp.json")
+	}
+	ospf, bgp, err := routingStatus(config.Routing{BGP: config.BGP{ASN: 65001}})
+	if err != nil || len(ospf) != 0 || len(bgp) == 0 || len(asked) != 1 {
+		t.Errorf("bgp only: ospf=%v bgp=%v err=%v asked=%v", ospf, bgp, err, asked)
+	}
+	_, _, err = routingStatus(config.Routing{OSPF: config.OSPF{Enabled: true}, BGP: config.BGP{ASN: 65001}})
+	if err == nil || !strings.Contains(err.Error(), "ospfd is not running") {
+		t.Errorf("daemon down must be reported with FRR's message: %v", err)
 	}
 }

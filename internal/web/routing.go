@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -28,56 +29,87 @@ type bgpPeer struct {
 	Family               string
 }
 
-// vtysh runs one FRR show command (replaced in tests).
+// vtysh runs one FRR show command (replaced in tests). FRR's own message
+// ("bgpd is not running", ...) comes back in the error.
 var vtysh = func(cmd string) ([]byte, error) {
-	return exec.Command("vtysh", "-c", cmd).Output()
+	var stderr strings.Builder
+	c := exec.Command("vtysh", "-c", cmd)
+	c.Stderr = &stderr
+	out, err := c.Output()
+	if msg := strings.TrimSpace(stderr.String()); err != nil && msg != "" {
+		err = errors.New(msg)
+	}
+	return out, err
 }
 
-func routingStatus() (ospf []ospfNeighbor, bgp []bgpPeer, err error) {
-	if out, e := vtysh("show ip ospf neighbor json"); e == nil {
-		var doc struct {
-			Neighbors map[string][]struct {
-				NbrState string `json:"nbrState"`
-				Address  string `json:"ifaceAddress"`
-				Iface    string `json:"ifaceName"`
-				UpTimeMs int64  `json:"upTimeInMsec"`
-			} `json:"neighbors"`
-		}
-		if json.Unmarshal(out, &doc) == nil {
-			for id, list := range doc.Neighbors {
-				for _, n := range list {
-					iface, _, _ := strings.Cut(n.Iface, ":")
-					ospf = append(ospf, ospfNeighbor{ID: id, State: n.NbrState, Address: n.Address, Interface: iface, Up: time.Duration(n.UpTimeMs) * time.Millisecond})
-				}
-			}
-		}
-	} else {
-		err = e
+// routingStatus asks FRR only about the protocols that are configured:
+// vtysh fails for a daemon that is not running.
+func routingStatus(rt config.Routing) (ospf []ospfNeighbor, bgp []bgpPeer, err error) {
+	var errs []error
+	if rt.OSPF.Enabled {
+		ospf, err = ospfNeighbors()
+		errs = append(errs, err)
 	}
-	if out, e := vtysh("show bgp summary json"); e == nil {
-		var doc map[string]struct {
-			Peers map[string]struct {
-				RemoteAS uint32 `json:"remoteAs"`
-				State    string `json:"state"`
-				Rcvd     int    `json:"pfxRcd"`
-				Sent     int    `json:"pfxSnt"`
-				Uptime   string `json:"peerUptime"`
-				Desc     string `json:"desc"`
-			} `json:"peers"`
-		}
-		if json.Unmarshal(out, &doc) == nil {
-			for fam, f := range doc {
-				for addr, p := range f.Peers {
-					bgp = append(bgp, bgpPeer{Address: addr, State: p.State, Desc: p.Desc, RemoteAS: p.RemoteAS, Received: p.Rcvd, Sent: p.Sent, Uptime: p.Uptime, Family: fam})
-				}
-			}
-		}
-	} else if err == nil {
-		err = e
+	if rt.BGP.ASN != 0 {
+		bgp, err = bgpPeers()
+		errs = append(errs, err)
 	}
-	sort.Slice(ospf, func(i, j int) bool { return ospf[i].ID < ospf[j].ID })
-	sort.Slice(bgp, func(i, j int) bool { return bgp[i].Address+bgp[i].Family < bgp[j].Address+bgp[j].Family })
-	return ospf, bgp, err
+	return ospf, bgp, errors.Join(errs...)
+}
+
+func ospfNeighbors() ([]ospfNeighbor, error) {
+	out, err := vtysh("show ip ospf neighbor json")
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Neighbors map[string][]struct {
+			NbrState string `json:"nbrState"`
+			Address  string `json:"ifaceAddress"`
+			Iface    string `json:"ifaceName"`
+			UpTimeMs int64  `json:"upTimeInMsec"`
+		} `json:"neighbors"`
+	}
+	if err := json.Unmarshal(out, &doc); err != nil {
+		return nil, err
+	}
+	var res []ospfNeighbor
+	for id, list := range doc.Neighbors {
+		for _, n := range list {
+			iface, _, _ := strings.Cut(n.Iface, ":")
+			res = append(res, ospfNeighbor{ID: id, State: n.NbrState, Address: n.Address, Interface: iface, Up: time.Duration(n.UpTimeMs) * time.Millisecond})
+		}
+	}
+	sort.Slice(res, func(i, j int) bool { return res[i].ID < res[j].ID })
+	return res, nil
+}
+
+func bgpPeers() ([]bgpPeer, error) {
+	out, err := vtysh("show bgp summary json")
+	if err != nil {
+		return nil, err
+	}
+	var doc map[string]struct {
+		Peers map[string]struct {
+			RemoteAS uint32 `json:"remoteAs"`
+			State    string `json:"state"`
+			Rcvd     int    `json:"pfxRcd"`
+			Sent     int    `json:"pfxSnt"`
+			Uptime   string `json:"peerUptime"`
+			Desc     string `json:"desc"`
+		} `json:"peers"`
+	}
+	if err := json.Unmarshal(out, &doc); err != nil {
+		return nil, err
+	}
+	var res []bgpPeer
+	for fam, f := range doc {
+		for addr, p := range f.Peers {
+			res = append(res, bgpPeer{Address: addr, State: p.State, Desc: p.Desc, RemoteAS: p.RemoteAS, Received: p.Rcvd, Sent: p.Sent, Uptime: p.Uptime, Family: fam})
+		}
+	}
+	sort.Slice(res, func(i, j int) bool { return res[i].Address+res[i].Family < res[j].Address+res[j].Family })
+	return res, nil
 }
 
 func (s *Server) routingPage(w http.ResponseWriter, r *http.Request) {
@@ -88,10 +120,10 @@ func (s *Server) routingPage(w http.ResponseWriter, r *http.Request) {
 	}
 	data := map[string]any{"RouterID": c.RoutingRouterID(), "Passwords": s.a.BGPPasswords()}
 	if run, _ := s.running(); run != nil && run.Routing.Active() {
-		ospf, bgp, err := routingStatus()
+		ospf, bgp, err := routingStatus(run.Routing)
 		data["OSPF"], data["BGP"], data["Live"] = ospf, bgp, true
 		if err != nil {
-			data["StatusErr"] = "FRR belum menjawab: " + err.Error()
+			data["StatusErr"] = "FRR belum menjawab: " + err.Error() + ". Cek dengan: systemctl status frr; journalctl -u frr"
 		}
 	}
 	ospfIf := map[string]config.OSPFInterface{}

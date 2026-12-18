@@ -226,7 +226,7 @@ func initCmd(a *apply.Applier, allow string) error {
 		return fmt.Errorf("installer network unknown (installer-net has no DEV/ADDR)")
 	}
 	p := netip.MustParsePrefix(d.Addr)
-	ans := setup.Answers{Dev: d.Dev, Addr: d.Addr, Gateway: d.Gateway, DNS: d.DNS,
+	ans := setup.Answers{Dev: d.Dev, VLAN: d.VLAN, Addr: d.Addr, Gateway: d.Gateway, DNS: d.DNS,
 		MgmtAllow: strings.FieldsFunc(allow, func(r rune) bool { return r == ',' || r == ' ' })}
 	if len(ans.DNS) == 0 && ans.Gateway != "" {
 		ans.DNS = []string{ans.Gateway}
@@ -241,7 +241,11 @@ func initCmd(a *apply.Applier, allow string) error {
 	if err := c.Save(a.CandidatePath()); err != nil {
 		return err
 	}
-	fmt.Printf("config written: %s on %s, SSH & web from %s\n", d.Addr, d.Dev, strings.Join(ans.MgmtAllow, ", "))
+	dev := d.Dev
+	if d.VLAN > 0 {
+		dev = fmt.Sprintf("%s VLAN %d", d.Dev, d.VLAN)
+	}
+	fmt.Printf("config written: %s on %s, SSH & web from %s\n", d.Addr, dev, strings.Join(ans.MgmtAllow, ", "))
 	return nil
 }
 

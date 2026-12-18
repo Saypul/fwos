@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"fwos/internal/apply"
@@ -26,6 +27,7 @@ import (
 // the web UI or with fwctl.
 type Answers struct {
 	Dev, Addr, Gateway string
+	VLAN               int // 0 = untagged
 	MgmtAllow, DNS     []string
 }
 
@@ -35,7 +37,7 @@ func Build(a Answers) (*config.Config, error) {
 	c := &config.Config{
 		System:     config.System{Hostname: brand.Hostname, DNS: a.DNS},
 		Management: config.Management{Allow: []string{"admin"}, SSH: true, WebPort: 8443},
-		Interfaces: []config.Interface{{Name: "mgmt", Dev: a.Dev, Zone: "mgmt", Addresses: []string{a.Addr}}},
+		Interfaces: []config.Interface{{Name: "mgmt", Dev: a.Dev, VLAN: a.VLAN, Zone: "mgmt", Addresses: []string{a.Addr}}},
 		Objects: []config.Object{
 			{Name: "admin", Addresses: a.MgmtAllow, Comment: "boleh mengakses panel dan SSH"},
 		},
@@ -68,6 +70,7 @@ func Build(a Answers) (*config.Config, error) {
 // keeps the address it was installed with.
 type Detected struct {
 	Dev, MAC, Addr, Gateway string
+	VLAN                    int // the installer ran on Dev.VLAN
 	DNS                     []string
 }
 
@@ -83,7 +86,13 @@ func LoadDetected(path string) Detected {
 		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
 		switch k {
 		case "DEV":
+			// The installer names a VLAN interface <parent>.<id>.
 			d.Dev = v
+			if parent, id, ok := strings.Cut(v, "."); ok {
+				if n, err := strconv.Atoi(id); err == nil && n >= 1 && n <= 4094 && parent != "" {
+					d.Dev, d.VLAN = parent, n
+				}
+			}
 		case "MAC":
 			d.MAC = strings.ToLower(v)
 		case "ADDR":
@@ -301,6 +310,18 @@ func (e Env) questions() (Answers, error) {
 	if a.Dev != defDev {
 		defAddr = ""
 	}
+	defVLAN := "0"
+	if defAddr != "" && d.VLAN > 0 {
+		defVLAN = strconv.Itoa(d.VLAN)
+	}
+	var vlan string
+	step(&vlan, "VLAN ID (0 = tanpa VLAN; isi bila NIC terhubung ke port trunk)", defVLAN, func(v string) error {
+		if n, err := strconv.Atoi(v); err != nil || n < 0 || n > 4094 {
+			return errors.New("isi angka 0-4094")
+		}
+		return nil
+	})
+	a.VLAN, _ = strconv.Atoi(vlan)
 	step(&a.Addr, "IP perangkat (CIDR, mis. 192.168.1.10/24)", defAddr, checkCIDRHost)
 	if err != nil {
 		return a, err
@@ -349,7 +370,11 @@ func (e Env) summary(a Answers) {
 		gw = "(tidak ada)"
 	}
 	e.printf("\n-- Ringkasan --\n")
-	e.printf("  NIC %s  IP %s  gateway %s  DNS %s\n", a.Dev, a.Addr, gw, strings.Join(a.DNS, ", "))
+	nic := a.Dev
+	if a.VLAN > 0 {
+		nic = fmt.Sprintf("%s VLAN %d", a.Dev, a.VLAN)
+	}
+	e.printf("  NIC %s  IP %s  gateway %s  DNS %s\n", nic, a.Addr, gw, strings.Join(a.DNS, ", "))
 	e.printf("  SSH & panel boleh dari %s\n", strings.Join(a.MgmtAllow, ", "))
 	e.printf("  blocklist Spamhaus + auto-ban aktif; VPN dan IDS nonaktif (aktifkan lewat web UI)\n\n")
 }
