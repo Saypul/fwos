@@ -5,6 +5,7 @@ package apply
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -38,6 +39,11 @@ const (
 	haUnit       = "fwos-ha"
 	ctdConf      = "etc/fwos/conntrackd.conf"
 	ctdUnit      = "fwos-conntrackd"
+	ipsecConf    = "etc/swanctl/conf.d/fwos.conf"
+	ipsecSecrets = "etc/swanctl/conf.d/fwos-secrets.conf"
+	ipsecUnit    = "strongswan"
+	// IPsecPSKFile holds the pre-shared keys by tunnel name (JSON).
+	IPsecPSKFile = "etc/fwos/ipsec-psk.json"
 )
 
 type Applier struct {
@@ -73,7 +79,7 @@ func (a *Applier) pendingPath() string   { return a.p("etc/fwos/rollback/pending
 
 // installed lists the system files fwos owns, relative to Root.
 func (a *Applier) installed() ([]string, error) {
-	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf, qosScript, haConf, ctdConf}
+	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf, qosScript, haConf, ctdConf, ipsecConf, ipsecSecrets}
 	nd, err := filepath.Glob(a.p("etc/systemd/network/" + render.NetworkdPrefix + "*"))
 	if err != nil {
 		return nil, err
@@ -107,8 +113,12 @@ func target(name string) string {
 		return qosScript
 	case name == render.KeepalivedConf:
 		return haConf
+	case name == render.SwanctlConf:
+		return ipsecConf
 	case name == render.ConntrackdConf:
 		return ctdConf
+	case name == ipsecSecretsName:
+		return ipsecSecrets
 	case strings.HasPrefix(name, "networkd/"):
 		return "etc/systemd/network/" + strings.TrimPrefix(name, "networkd/")
 	}
@@ -175,6 +185,12 @@ func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string
 	prevQoS, _ := os.ReadFile(a.p(qosScript))
 	prevHA, _ := os.ReadFile(a.p(haConf))
 	prevCtd, _ := os.ReadFile(a.p(ctdConf))
+	prevIPsec, _ := os.ReadFile(a.p(ipsecConf))
+	prevIPsec = append(prevIPsec, a.readIPsecSecrets()...)
+	files[ipsecSecretsName] = render.SwanctlSecrets(c, a.IPsecPSK())
+	if render.Swanctl(c) == "" {
+		delete(files, ipsecSecretsName)
+	}
 	if err := a.install(files); err != nil {
 		a.restoreAndActivate()
 		return fmt.Errorf("install failed, previous state restored: %w", err)
@@ -182,7 +198,7 @@ func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string
 	if err := c.Save(a.RunningPath()); err != nil {
 		return err
 	}
-	if err := a.activate(string(prevWG), prevIDS, string(prevDNS), string(prevNTP), string(prevQoS), string(prevHA), string(prevCtd)); err != nil {
+	if err := a.activate(string(prevWG), prevIDS, string(prevDNS), string(prevNTP), string(prevQoS), string(prevHA), string(prevCtd), string(prevIPsec)); err != nil {
 		a.restoreAndActivate()
 		return fmt.Errorf("activation failed, previous state restored: %w", err)
 	}
@@ -284,7 +300,7 @@ func (a *Applier) removeOwned() error {
 		return err
 	}
 	for _, rel := range files {
-		if strings.HasPrefix(rel, "etc/systemd/network/") || rel == wgConf || strings.HasPrefix(rel, "etc/fwos/suricata") || rel == dnsConf || rel == ntpConf || rel == haConf || rel == ctdConf {
+		if strings.HasPrefix(rel, "etc/systemd/network/") || rel == wgConf || strings.HasPrefix(rel, "etc/fwos/suricata") || rel == dnsConf || rel == ntpConf || rel == haConf || rel == ctdConf || rel == ipsecConf || rel == ipsecSecrets {
 			if err := os.Remove(a.p(rel)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -326,7 +342,7 @@ func (a *Applier) restoreFiles() error {
 // attempting activation even if restoring a file failed.
 func (a *Applier) restoreAndActivate() error {
 	err := a.restoreFiles()
-	if aerr := a.activate("", "", "", "\x00", "\x00", "", ""); err == nil {
+	if aerr := a.activate("", "", "", "\x00", "\x00", "", "", "\x00"); err == nil {
 		err = aerr
 	}
 	return err
@@ -353,7 +369,7 @@ func (a *Applier) WGStore() wireguard.Store { return wireguard.Store{Dir: a.p("e
 
 // activate loads everything that was installed. prevWG / prevIDS describe
 // the state before this change ("" forces a restart).
-func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP, prevQoS, prevHA, prevCtd string) error {
+func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP, prevQoS, prevHA, prevCtd, prevIPsec string) error {
 	nft := a.p("etc/fwos/nftables.nft")
 	if _, err := os.Stat(nft); err == nil {
 		if err := a.Run("nft", "-f", nft); err != nil {
@@ -388,6 +404,9 @@ func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP, prevQoS, prevHA, p
 		return err
 	}
 	if err := a.activateService(haConf, haUnit, prevHA, "/usr/sbin/keepalived", "keepalived"); err != nil {
+		return err
+	}
+	if err := a.activateIPsec(prevIPsec); err != nil {
 		return err
 	}
 	return a.activateIDS(prevIDS)
@@ -526,9 +545,9 @@ func writeFile(path string, b []byte) error {
 		return err
 	}
 	tmp := path + ".tmp"
-	// WireGuard configs carry private keys, also in rollback snapshots.
+	// WireGuard configs and IPsec secrets carry keys, also in rollback snapshots.
 	mode := os.FileMode(0o644)
-	if strings.Contains(path, "wireguard") {
+	if strings.Contains(path, "wireguard") || strings.Contains(path, "swanctl") || strings.Contains(path, "psk") {
 		mode = 0o600
 	}
 	if err := os.WriteFile(tmp, b, mode); err != nil {
@@ -592,4 +611,60 @@ func (a *Applier) activateService(conf, unit, prev, bin, pkg string) error {
 		return a.Run("systemctl", "restart", unit)
 	}
 	return a.Run("systemctl", "reload-or-restart", unit)
+}
+
+// ipsecSecretsName is the render-file key of the swanctl secrets, which
+// apply adds from the stored pre-shared keys (they are not in config.yaml).
+const ipsecSecretsName = "ipsec/secrets.conf"
+
+// IPsecPSK returns the stored pre-shared keys by tunnel name.
+func (a *Applier) IPsecPSK() map[string]string {
+	m := map[string]string{}
+	if b, err := os.ReadFile(a.p(IPsecPSKFile)); err == nil {
+		json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+// SetIPsecPSK stores (or with "" removes) a tunnel's pre-shared key.
+func (a *Applier) SetIPsecPSK(name, key string) error {
+	if key != "" && (len(key) < 16 || strings.ContainsAny(key, "\"\\\n")) {
+		return errors.New("pre-shared key minimal 16 karakter, tanpa tanda kutip atau garis miring terbalik")
+	}
+	m := a.IPsecPSK()
+	if key == "" {
+		delete(m, name)
+	} else {
+		m[name] = key
+	}
+	b, _ := json.Marshal(m)
+	return writeFile(a.p(IPsecPSKFile), b)
+}
+
+func (a *Applier) readIPsecSecrets() []byte {
+	b, _ := os.ReadFile(a.p(ipsecSecrets))
+	return b
+}
+
+// activateIPsec (re)loads the tunnels into strongSwan when they changed;
+// swanctl --load-all also unloads tunnels that are gone.
+func (a *Applier) activateIPsec(prev string) error {
+	cur, err := os.ReadFile(a.p(ipsecConf))
+	cur = append(cur, a.readIPsecSecrets()...)
+	if errors.Is(err, os.ErrNotExist) || len(cur) == 0 {
+		if prev != "" && prev != "\x00" {
+			a.Run("swanctl", "--load-all", "--noprompt")
+		}
+		return nil
+	}
+	if string(cur) == prev {
+		return nil
+	}
+	if err := a.need("/usr/sbin/swanctl", "strongswan-swanctl charon-systemd"); err != nil {
+		return err
+	}
+	if err := a.Run("systemctl", "enable", "--now", ipsecUnit); err != nil {
+		return err
+	}
+	return a.Run("swanctl", "--load-all", "--noprompt")
 }

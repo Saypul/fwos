@@ -315,3 +315,33 @@ func TestHistory(t *testing.T) {
 		t.Error("path traversal accepted")
 	}
 }
+
+func TestIPsecSecretsStayPrivate(t *testing.T) {
+	a := &Applier{Root: t.TempDir(), Self: "fwctl", Run: func(string, ...string) error { return nil }}
+	os.MkdirAll(a.StateDir(), 0o700)
+	c, _ := config.Load("../../examples/config.yaml")
+	c.IPsec.Tunnels = []config.IPsecTunnel{{Name: "cabang", Remote: "203.0.113.5", LocalSubnets: []string{"10.10.0.0/16"}, RemoteSubnets: []string{"192.168.50.0/24"}}}
+	c.ApplyDefaults()
+	if err := a.SetIPsecPSK("cabang", "pendek"); err == nil {
+		t.Error("short PSK accepted")
+	}
+	if err := a.SetIPsecPSK("cabang", "kunci-rahasia-cabang-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Apply(c, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{IPsecPSKFile, ipsecSecrets} {
+		st, err := os.Stat(a.p(rel))
+		if err != nil || st.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v %v", rel, err, st)
+		}
+	}
+	b, _ := os.ReadFile(a.p(ipsecSecrets))
+	if !strings.Contains(string(b), `secret = "kunci-rahasia-cabang-1"`) || !strings.Contains(string(b), "id = 203.0.113.5") {
+		t.Errorf("secrets:\n%s", b)
+	}
+	if b, _ := os.ReadFile(a.CandidatePath()); strings.Contains(string(b), "kunci-rahasia") {
+		t.Error("PSK in config.yaml")
+	}
+}

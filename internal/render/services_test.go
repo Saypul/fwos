@@ -240,3 +240,47 @@ func TestHARender(t *testing.T) {
 		t.Errorf("validation: %v", err)
 	}
 }
+
+func TestIPsecRender(t *testing.T) {
+	c := loadExample(t)
+	c.IPsec.Tunnels = []config.IPsecTunnel{{Name: "cabang", Remote: "203.0.113.5", LocalSubnets: []string{"10.10.0.0/16"}, RemoteSubnets: []string{"192.168.50.0/24", "192.168.51.0/24"}},
+		{Name: "pasif", Remote: "vpn.example.com", RemoteID: "@cabang2", Passive: true, Version: 1, LocalSubnets: []string{"10.10.0.0/16"}, RemoteSubnets: []string{"172.20.0.0/16"}}}
+	c.Rules = append(c.Rules, config.Rule{ID: "fromipsec", Chain: "forward", From: "ipsec", To: "dist", Proto: "any", Action: "accept"})
+	c.ApplyDefaults()
+	files, err := All(c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw := files[SwanctlConf]
+	for _, want := range []string{"cabang {", "remote_addrs = 203.0.113.5", "keyingtries = 0", "id = 203.0.113.5", "local_ts = 10.10.0.0/16",
+		"remote_ts = 192.168.50.0/24,192.168.51.0/24", "if_id_in = 100", "start_action = trap|start", "version = 1", "id = @cabang2", "if_id_out = 101", "start_action = none"} {
+		if !strings.Contains(sw, want) {
+			t.Errorf("swanctl missing %q:\n%s", want, sw)
+		}
+	}
+	if nd := files["networkd/10-fwos-ipsec0.netdev"]; !strings.Contains(nd, "Kind=xfrm") || !strings.Contains(nd, "InterfaceId=100") {
+		t.Errorf("netdev:\n%s", nd)
+	}
+	if n := files["networkd/10-fwos-ipsec0.network"]; !strings.Contains(n, "Destination=192.168.51.0/24") {
+		t.Errorf("network:\n%s", n)
+	}
+	nft := files[NftFile]
+	for _, want := range []string{`udp dport { 500, 4500 } counter accept comment "fwos:ipsec"`, `meta l4proto esp counter accept`,
+		`oifname "ipsec*" tcp flags syn tcp option maxseg size set rt mtu`, `iifname { "ipsec0", "ipsec1" } oifname { "ens19" }`} {
+		if !strings.Contains(nft, want) {
+			t.Errorf("ruleset missing %q", want)
+		}
+	}
+	sec := SwanctlSecrets(c, map[string]string{"cabang": "rahasia-1234567890", "pasif": "rahasia-0987654321"})
+	if !strings.Contains(sec, "id = 203.0.113.5") || !strings.Contains(sec, "id = @cabang2") {
+		t.Errorf("secrets:\n%s", sec)
+	}
+	if _, err := exec.LookPath("nft"); err == nil {
+		nft = strings.Replace(nft, BlocklistDir+"/*.nft", t.TempDir()+"/*.nft", 1)
+		f := t.TempDir() + "/r.nft"
+		os.WriteFile(f, []byte(nft), 0o600)
+		if out, err := exec.Command("nft", "-c", "-f", f).CombinedOutput(); err != nil && !strings.Contains(string(out), "Operation not permitted") {
+			t.Fatalf("nft rejected: %v\n%s", err, out)
+		}
+	}
+}

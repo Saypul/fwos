@@ -49,6 +49,9 @@ func All(c *config.Config, sec *wireguard.Secrets) (Files, error) {
 		files[NTPConf] = n
 	}
 	files[QoSScript] = QoS(c)
+	if sw := Swanctl(c); sw != "" {
+		files[SwanctlConf] = sw
+	}
 	if k := Keepalived(c); k != "" {
 		files[KeepalivedConf] = k
 	}
@@ -172,8 +175,12 @@ func Nftables(c *config.Config) (string, error) {
 		w.rule(config.ChainForward, l)
 	}
 	svcInput, svcForward, svcNat := serviceRules(c)
-	for _, l := range append(haRules(c), svcInput...) {
+	ipsecIn, ipsecFwd := ipsecRules(c)
+	for _, l := range append(append(haRules(c), ipsecIn...), svcInput...) {
 		w.rule(config.ChainInput, l)
+	}
+	for _, l := range ipsecFwd {
+		w.rule(config.ChainForward, l)
 	}
 	for _, l := range svcForward {
 		w.rule(config.ChainForward, l)
@@ -448,6 +455,8 @@ func Networkd(c *config.Config) (map[string]string, error) {
 		b.WriteString(gwRoutes[i.Device()])
 		out[NetworkdPrefix+i.Device()+".network"] = b.String()
 	}
+
+	ipsecNetworkd(c, out)
 
 	// A VLAN parent that is not itself a configured interface still needs a
 	// carrier-only .network so the VLANs get created on it.

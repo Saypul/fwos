@@ -1,0 +1,55 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}{{$e := $d.Edit}}
+<div class="page-head">
+  <div>
+    <h1>IPsec site-to-site</h1>
+    <p class="muted">Tunnel ke kantor cabang atau perangkat lain (FortiGate, MikroTik, pfSense, VyOS, cloud VPN) dengan IKEv2/IKEv1 dan pre-shared key. Setiap tunnel menjadi interface <code>ipsecN</code> di zonanya, jadi akses diatur dengan rule biasa (mis. <code>from: ipsec</code> → <code>to: dist</code>). Bila firewall di belakang router lain, teruskan UDP 500 dan 4500 ke firewall.</p>
+  </div>
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Tunnel</h2></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Nama</th><th>Peer</th><th>Subnet lokal → remote</th><th>Interface</th><th>Status</th><th class="num">Masuk / keluar</th><th></th></tr></thead>
+  <tbody>
+  {{range .Cfg.IPsec.Tunnels}}{{$st := index $d.Status .Name}}
+  <tr class="{{if .Disabled}}off{{end}}">
+    <td><b>{{.Name}}</b>{{with .Comment}}<div class="muted small">{{.}}</div>{{end}}</td>
+    <td><code>{{.Remote}}</code> <small class="muted">IKEv{{.Version}}{{if .Passive}} · pasif{{end}}</small></td>
+    <td><code>{{join .LocalSubnets ", "}}</code> → <code>{{join .RemoteSubnets ", "}}</code></td>
+    <td><code>{{index $d.Devices .Name}}</code> <span class="tag">{{.Zone}}</span></td>
+    <td>{{if .Disabled}}<span class="tag">nonaktif</span>{{else if eq $st.Child "INSTALLED"}}<span class="pill ok">terhubung</span>{{else if $st.IKE}}<span class="pill warn">{{$st.IKE}}</span>{{else}}<span class="pill bad">putus</span>{{end}}
+      {{if not (index $d.HasPSK .Name)}}<div class="badge-err small">pre-shared key belum diisi</div>{{end}}</td>
+    <td class="num">{{or $st.BytesIn "-"}} / {{or $st.BytesOut "-"}}</td>
+    <td class="ops"><a class="btn ghost" href="/ipsec?edit={{.Name}}#form">Edit</a>
+      {{if not .Disabled}}<form method="post" action="/ipsec/{{.Name}}/up"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">Sambung</button></form>
+      <form method="post" action="/ipsec/{{.Name}}/down"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">Putus</button></form>{{end}}
+      <form method="post" action="/ipsec/{{.Name}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
+      <form method="post" action="/ipsec/{{.Name}}/delete" data-confirm="Hapus tunnel {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form></td></tr>
+  {{else}}<tr><td colspan="7" class="muted">Belum ada tunnel.</td></tr>{{end}}
+  </tbody></table></div>
+</section>
+
+<form id="form" class="card form" method="post" action="/ipsec/save">
+  <h2>{{if $e.Name}}Ubah tunnel {{$e.Name}}{{else}}Tambah tunnel{{end}}</h2>
+  <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="orig" value="{{$e.Name}}">
+  <div class="grid">
+    <label>Nama<input name="name" required pattern="[a-z][a-z0-9_\-]{0,30}" value="{{$e.Name}}" placeholder="cabang-bdg"></label>
+    <label>Alamat peer <small class="muted">IP publik atau nama host</small><input name="remote" required value="{{$e.Remote}}" placeholder="203.0.113.5"></label>
+    <label>Alamat lokal <small class="muted">kosong = otomatis{{with $d.WanAddr}}, mis. {{.}}{{end}}</small><input name="local" value="{{$e.Local}}"></label>
+    <label>Versi IKE<select name="version"><option value="2" {{if eq $e.Version 2}}selected{{end}}>IKEv2</option><option value="1" {{if eq $e.Version 1}}selected{{end}}>IKEv1</option></select></label>
+    <label>Subnet lokal <small class="muted">CIDR, pisahkan koma</small><input name="local_subnets" required value="{{join $e.LocalSubnets ", "}}" placeholder="10.10.0.0/16"></label>
+    <label>Subnet remote<input name="remote_subnets" required value="{{join $e.RemoteSubnets ", "}}" placeholder="192.168.50.0/24"></label>
+    <label>Zona<input name="zone" value="{{or $e.Zone "ipsec"}}"></label>
+    <label>Pre-shared key <small class="muted">{{if index $d.HasPSK $e.Name}}tersimpan; kosongkan untuk tetap{{else}}minimal 16 karakter, sama dengan di peer{{end}}</small><input name="psk" type="password" autocomplete="new-password"></label>
+    <label>ID lokal <small class="muted">opsional</small><input name="local_id" value="{{$e.LocalID}}"></label>
+    <label>ID peer <small class="muted">opsional, default alamat peer</small><input name="remote_id" value="{{$e.RemoteID}}"></label>
+    <label class="wide">Proposal IKE <small class="muted">kosong = bawaan yang aman</small><input name="proposals" value="{{$e.Proposals}}" placeholder="aes256-sha256-modp2048"></label>
+    <label class="wide">Proposal ESP<input name="esp_proposals" value="{{$e.ESPProposals}}"></label>
+    <label class="wide">Keterangan<input name="comment" value="{{$e.Comment}}" maxlength="120"></label>
+  </div>
+  <div class="row"><label class="check"><input type="checkbox" name="passive" {{if $e.Passive}}checked{{end}}> Pasif (tunggu peer yang memulai)</label>
+    <label class="check"><input type="checkbox" name="disabled" {{if $e.Disabled}}checked{{end}}> Nonaktif</label></div>
+  <div class="row"><button>Simpan</button>{{if $e.Name}}<a class="btn ghost" href="/ipsec">Batal</a>{{end}}</div>
+</form>
+{{end}}

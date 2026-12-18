@@ -42,7 +42,38 @@ type Config struct {
 	Logging    Logging     `yaml:"logging,omitempty"`
 	QoS        QoS         `yaml:"qos,omitempty"`
 	HA         HA          `yaml:"ha,omitempty"`
+	IPsec      IPsec       `yaml:"ipsec,omitempty"`
 }
+
+// IPsec runs route-based site-to-site tunnels (strongSwan, IKEv2 or
+// IKEv1, pre-shared key): each tunnel is an XFRM interface ipsecN in a
+// zone, so rules, NAT, QoS and IDS treat it like any other interface.
+// The pre-shared keys are kept outside config.yaml.
+type IPsec struct {
+	Tunnels []IPsecTunnel `yaml:"tunnels,omitempty"`
+}
+
+type IPsecTunnel struct {
+	Name          string   `yaml:"name"`
+	Remote        string   `yaml:"remote"`          // peer address or host name
+	Local         string   `yaml:"local,omitempty"` // own address; empty = any
+	LocalID       string   `yaml:"local_id,omitempty"`
+	RemoteID      string   `yaml:"remote_id,omitempty"`
+	LocalSubnets  []string `yaml:"local_subnets"`
+	RemoteSubnets []string `yaml:"remote_subnets"`
+	Zone          string   `yaml:"zone,omitempty"`    // default "ipsec"
+	Version       int      `yaml:"version,omitempty"` // 2 (default) or 1
+	Proposals     string   `yaml:"proposals,omitempty"`
+	ESPProposals  string   `yaml:"esp_proposals,omitempty"`
+	Passive       bool     `yaml:"passive,omitempty"` // wait for the peer instead of initiating
+	Disabled      bool     `yaml:"disabled,omitempty"`
+	Comment       string   `yaml:"comment,omitempty"`
+}
+
+// IPsecDevice is the XFRM interface of the i-th tunnel; IPsecIfID its
+// interface id (the SA mark tying traffic to it).
+func IPsecDevice(i int) string { return fmt.Sprintf("ipsec%d", i) }
+func IPsecIfID(i int) int      { return 100 + i }
 
 // HA pairs two firewalls: VRRP (keepalived) moves the virtual addresses
 // (the gateways clients use) to the healthy node, conntrackd keeps the
@@ -713,6 +744,21 @@ func (c *Config) ApplyDefaults() {
 			l.Filter = "firewall"
 		}
 	}
+	for i := range c.IPsec.Tunnels {
+		t := &c.IPsec.Tunnels[i]
+		if t.Zone == "" {
+			t.Zone = "ipsec"
+		}
+		if t.Version == 0 {
+			t.Version = 2
+		}
+		if t.Proposals == "" {
+			t.Proposals = "aes256gcm16-prfsha256-ecp256,aes256-sha256-modp2048,aes128-sha256-modp2048"
+		}
+		if t.ESPProposals == "" {
+			t.ESPProposals = "aes256gcm16-ecp256,aes256-sha256-modp2048,aes128-sha256-modp2048,aes256gcm16,aes256-sha256"
+		}
+	}
 	if c.HA.Role == "" {
 		c.HA.Role = "primary"
 	}
@@ -790,7 +836,14 @@ func (c *Config) Zones() []string {
 		}
 	}
 	if c.WireGuard.Enabled && !seen[c.WireGuard.Zone] {
+		seen[c.WireGuard.Zone] = true
 		zones = append(zones, c.WireGuard.Zone)
+	}
+	for _, t := range c.IPsec.Tunnels {
+		if !t.Disabled && !seen[t.Zone] {
+			seen[t.Zone] = true
+			zones = append(zones, t.Zone)
+		}
 	}
 	return zones
 }
@@ -805,6 +858,11 @@ func (c *Config) ZoneDevices(zone string) []string {
 	}
 	if c.WireGuard.Enabled && c.WireGuard.Zone == zone {
 		devs = append(devs, WGDevice)
+	}
+	for i, t := range c.IPsec.Tunnels {
+		if !t.Disabled && t.Zone == zone {
+			devs = append(devs, IPsecDevice(i))
+		}
 	}
 	return devs
 }
@@ -1057,6 +1115,7 @@ func (c *Config) Validate() error {
 	c.validateNotify(add)
 	c.validateQoS(add)
 	c.validateHA(add)
+	c.validateIPsec(add)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
@@ -2042,5 +2101,56 @@ func (c *Config) validateHA(add func(string, ...any)) {
 			add("%s: one virtual address per interface", where)
 		}
 		seen[v.Interface] = true
+	}
+}
+
+var proposalRe = regexp.MustCompile(`^[a-z0-9_]+(-[a-z0-9_]+)*(,[a-z0-9_]+(-[a-z0-9_]+)*)*$`)
+
+func (c *Config) validateIPsec(add func(string, ...any)) {
+	names := map[string]bool{}
+	for _, t := range c.IPsec.Tunnels {
+		where := "ipsec tunnel " + t.Name
+		if !nameRe.MatchString(t.Name) || names[t.Name] {
+			add("%s: name invalid or duplicated", where)
+		}
+		names[t.Name] = true
+		if t.Remote == "" || strings.ContainsAny(t.Remote, " ,\"{}") {
+			add("%s: remote must be an address or host name", where)
+		}
+		if t.Local != "" {
+			if _, err := netip.ParseAddr(t.Local); err != nil {
+				add("%s: local %q is not an IP address", where, t.Local)
+			}
+		}
+		for _, id := range []string{t.LocalID, t.RemoteID} {
+			if strings.ContainsAny(id, " \"{}") {
+				add("%s: id %q contains forbidden characters", where, id)
+			}
+		}
+		if len(t.LocalSubnets) == 0 || len(t.RemoteSubnets) == 0 {
+			add("%s: local_subnets and remote_subnets are required", where)
+		}
+		for _, n := range append(append([]string{}, t.LocalSubnets...), t.RemoteSubnets...) {
+			if _, err := netip.ParsePrefix(n); err != nil {
+				add("%s: %q must be CIDR", where, n)
+			}
+		}
+		if !nameRe.MatchString(t.Zone) {
+			add("%s: zone %q is invalid", where, t.Zone)
+		}
+		for _, i := range c.Interfaces {
+			if i.Zone == t.Zone {
+				add("%s: zone %q is already used by interface %s; give the tunnels their own zone", where, t.Zone, i.Name)
+			}
+		}
+		if t.Version != 1 && t.Version != 2 {
+			add("%s: version must be 1 or 2", where)
+		}
+		if !proposalRe.MatchString(t.Proposals) || !proposalRe.MatchString(t.ESPProposals) {
+			add("%s: proposals must look like aes256-sha256-modp2048[,…]", where)
+		}
+		if !commentRe.MatchString(t.Comment) {
+			add("%s: comment contains forbidden characters", where)
+		}
 	}
 }

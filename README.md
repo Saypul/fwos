@@ -43,6 +43,7 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **Anti-DDoS** | Batas per IP sumber untuk SYN flood, koneksi bersamaan, UDP dan ICMP flood; batas khusus dan total per port; buang paket TCP tidak valid, bogon dan spoofing; pelanggar berulang otomatis di-ban; daftar penyerang teratas dan pemakaian tabel koneksi di panel. |
 | **Blocklist** | Feed (Spamhaus DROP, FireHOL, dll.) diperbarui otomatis, blokir manual seketika (juga dari halaman Log), **auto-ban scanner** di kernel. Di-drop sebelum conntrack. **Halaman blokir** untuk klien yang membuka situs terblokir. |
 | **VPN** | WireGuard untuk HP/laptop dan site-to-site; tambah peer dari web dengan **QR code**; zona `vpn` sendiri; peer baru tanpa memutus tunnel lain. |
+| **IPsec** | Tunnel site-to-site **route-based** (strongSwan, IKEv2/IKEv1, PSK): tiap tunnel menjadi interface `ipsecN` dalam zona, sehingga rule/NAT/QoS berlaku biasa; MSS clamping; status dan tombol sambung/putus. |
 | **IDS / IPS** | Suricata 7 + ET Open; mode pasif (alert) atau inline NFQUEUE **fail-open**; update rule otomatis & reload live; matikan signature / blokir sumber dari tabel alert. |
 | **High availability** | Pasangan dua firewall: **VRRP** (keepalived) memindahkan alamat virtual ke node sehat (failover < 1 detik dalam uji), **conntrackd** menyinkronkan tabel koneksi, dan **sinkronisasi konfigurasi** terenkripsi dari primary ke secondary (termasuk kunci WireGuard); status dan notifikasi failover. |
 | **Instalasi** | ISO online (±70 MB) dan **offline** (±850 MB, tanpa internet, dengan firmware untuk bare metal); installer memilih NIC & disk, menanyakan IP manajemen, akses dan password langkah demi langkah; boot pertama langsung aktif. |
@@ -364,6 +365,23 @@ Klien memakai DNS dari `wireguard.client_dns` (default `system.dns`). Pastikan a
 
 Kunci server dan preshared key disimpan di `/etc/fwos/wireguard/` (mode 0600), tidak di `config.yaml`, sehingga tidak muncul di editor YAML maupun diff. Status peer (online, handshake terakhir, trafik) bisa dilihat di menu VPN atau dengan `wg show`.
 
+## IPsec site-to-site
+
+Menu **Jaringan → IPsec** atau `ipsec.tunnels` di `config.yaml`:
+
+```yaml
+ipsec:
+  tunnels:
+    - name: cabang-bdg
+      remote: 203.0.113.5            # peer (FortiGate, MikroTik, pfSense, VyOS, cloud VPN…)
+      local_subnets: [10.10.0.0/16]
+      remote_subnets: [192.168.50.0/24]
+      zone: ipsec                    # zona interface ipsecN untuk rule
+      # version: 1, proposals, esp_proposals, local_id, remote_id, passive
+```
+
+Pre-shared key diisi di panel (disimpan di `/etc/fwos/ipsec-psk.json`, 0600, bukan di `config.yaml`). Setiap tunnel menjadi interface XFRM `ipsec0`, `ipsec1`… dengan route ke subnet remote; akses diatur dengan rule zona (mis. `from: ipsec` → `to: dist`). Proposal bawaan: AES-GCM/ECP256 dengan cadangan AES-CBC-SHA256/MODP2048. Tunnel dicoba terus sampai peer siap, dan dibangun ulang otomatis saat ada trafik (trap). UDP 500/4500 dan ESP dibuka otomatis; bila firewall di belakang router lain, teruskan UDP 500 dan 4500 ke firewall (NAT-T). Paket `strongswan-swanctl` dan `charon-systemd` ada di ISO (instalasi lama: `fwctl packages`).
+
 ## IDS / IPS (Suricata)
 
 Suricata 7 dengan rule ET Open, dikelola dari menu **IDS**.
@@ -536,6 +554,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] IPsec site-to-site (route-based, strongSwan)
 - [x] REST API dengan token dan spesifikasi OpenAPI
 - [x] High availability: VRRP, sinkronisasi koneksi dan konfigurasi
 - [x] QoS: CAKE shaping, prioritas trafik, batas bandwidth
