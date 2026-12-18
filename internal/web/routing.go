@@ -1,0 +1,203 @@
+package web
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/netip"
+	"os/exec"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"fwos/internal/config"
+)
+
+type ospfNeighbor struct {
+	ID, State, Address, Interface string
+	Up                            time.Duration
+}
+
+type bgpPeer struct {
+	Address, State, Desc string
+	RemoteAS             uint32
+	Received, Sent       int
+	Uptime               string
+	Family               string
+}
+
+// vtysh runs one FRR show command (replaced in tests).
+var vtysh = func(cmd string) ([]byte, error) {
+	return exec.Command("vtysh", "-c", cmd).Output()
+}
+
+func routingStatus() (ospf []ospfNeighbor, bgp []bgpPeer, err error) {
+	if out, e := vtysh("show ip ospf neighbor json"); e == nil {
+		var doc struct {
+			Neighbors map[string][]struct {
+				NbrState string `json:"nbrState"`
+				Address  string `json:"ifaceAddress"`
+				Iface    string `json:"ifaceName"`
+				UpTimeMs int64  `json:"upTimeInMsec"`
+			} `json:"neighbors"`
+		}
+		if json.Unmarshal(out, &doc) == nil {
+			for id, list := range doc.Neighbors {
+				for _, n := range list {
+					iface, _, _ := strings.Cut(n.Iface, ":")
+					ospf = append(ospf, ospfNeighbor{ID: id, State: n.NbrState, Address: n.Address, Interface: iface, Up: time.Duration(n.UpTimeMs) * time.Millisecond})
+				}
+			}
+		}
+	} else {
+		err = e
+	}
+	if out, e := vtysh("show bgp summary json"); e == nil {
+		var doc map[string]struct {
+			Peers map[string]struct {
+				RemoteAS uint32 `json:"remoteAs"`
+				State    string `json:"state"`
+				Rcvd     int    `json:"pfxRcd"`
+				Sent     int    `json:"pfxSnt"`
+				Uptime   string `json:"peerUptime"`
+				Desc     string `json:"desc"`
+			} `json:"peers"`
+		}
+		if json.Unmarshal(out, &doc) == nil {
+			for fam, f := range doc {
+				for addr, p := range f.Peers {
+					bgp = append(bgp, bgpPeer{Address: addr, State: p.State, Desc: p.Desc, RemoteAS: p.RemoteAS, Received: p.Rcvd, Sent: p.Sent, Uptime: p.Uptime, Family: fam})
+				}
+			}
+		}
+	} else if err == nil {
+		err = e
+	}
+	sort.Slice(ospf, func(i, j int) bool { return ospf[i].ID < ospf[j].ID })
+	sort.Slice(bgp, func(i, j int) bool { return bgp[i].Address+bgp[i].Family < bgp[j].Address+bgp[j].Family })
+	return ospf, bgp, err
+}
+
+func (s *Server) routingPage(w http.ResponseWriter, r *http.Request) {
+	c, err := s.load()
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	data := map[string]any{"RouterID": c.RoutingRouterID(), "Passwords": s.a.BGPPasswords()}
+	if run, _ := s.running(); run != nil && run.Routing.Active() {
+		ospf, bgp, err := routingStatus()
+		data["OSPF"], data["BGP"], data["Live"] = ospf, bgp, true
+		if err != nil {
+			data["StatusErr"] = "FRR belum menjawab: " + err.Error()
+		}
+	}
+	ospfIf := map[string]config.OSPFInterface{}
+	for _, oi := range c.Routing.OSPF.Interfaces {
+		ospfIf[oi.Interface] = oi
+	}
+	data["OSPFIf"] = ospfIf
+	s.render(w, r, "routing", c, data)
+}
+
+func (s *Server) routingSettings(w http.ResponseWriter, r *http.Request) {
+	f := r.PostFormValue
+	s.mutate(w, r, "/routing", func(c *config.Config) error {
+		rt := &c.Routing
+		rt.RouterID = strings.TrimSpace(f("router_id"))
+		o := &rt.OSPF
+		o.Enabled, o.DefaultOriginate = checked(r, "ospf"), checked(r, "default_originate")
+		o.Redistribute = formZones(r, "redistribute")
+		o.Interfaces = nil
+		for _, i := range c.Interfaces {
+			if !checked(r, "ospf_"+i.Name) {
+				continue
+			}
+			cost, err := formInt(r, "cost_"+i.Name, 0)
+			if err != nil {
+				return err
+			}
+			o.Interfaces = append(o.Interfaces, config.OSPFInterface{Interface: i.Name, Area: strings.TrimSpace(f("area_" + i.Name)),
+				Cost: cost, Passive: checked(r, "passive_"+i.Name)})
+		}
+		asn := strings.TrimSpace(f("asn"))
+		rt.BGP.ASN = 0
+		if asn != "" {
+			n, err := strconv.ParseUint(asn, 10, 32)
+			if err != nil {
+				return fmt.Errorf("ASN %q bukan angka", asn)
+			}
+			rt.BGP.ASN = uint32(n)
+		}
+		rt.BGP.Networks = fields(f("networks"))
+		return nil
+	})
+}
+
+func (s *Server) bgpNeighborSave(w http.ResponseWriter, r *http.Request) {
+	f := r.PostFormValue
+	addr := strings.TrimSpace(f("address"))
+	a, err := netip.ParseAddr(addr)
+	if err != nil {
+		redirect(w, r, "/routing", "err", "Alamat neighbor bukan IP.")
+		return
+	}
+	addr = a.String()
+	if pw := f("password"); pw != "" || checked(r, "no_password") {
+		if strings.ContainsAny(pw, " \t\"\\\n") || len(pw) > 80 {
+			redirect(w, r, "/routing", "err", "Password BGP: tanpa spasi, tanda kutip atau \\, maksimal 80 karakter.")
+			return
+		}
+		if err := s.a.SetBGPPassword(addr, pw); err != nil {
+			redirect(w, r, "/routing", "err", err.Error())
+			return
+		}
+		s.a.RefreshSecrets()
+	}
+	s.mutate(w, r, "/routing", func(c *config.Config) error {
+		as, err := strconv.ParseUint(strings.TrimSpace(f("remote_as")), 10, 32)
+		if err != nil {
+			return fmt.Errorf("remote AS bukan angka")
+		}
+		hop, err := formInt(r, "multihop", 0)
+		if err != nil {
+			return err
+		}
+		max, err := formInt(r, "max_prefixes", 0)
+		if err != nil {
+			return err
+		}
+		n := config.BGPNeighbor{Address: addr, RemoteAS: uint32(as), Description: strings.TrimSpace(f("description")), Multihop: hop,
+			MaxPrefixes: max, DefaultOriginate: checked(r, "default_originate"), Disabled: checked(r, "disabled")}
+		ns := &c.Routing.BGP.Neighbors
+		if i := slices.IndexFunc(*ns, func(x config.BGPNeighbor) bool { return x.Address == addr }); i >= 0 {
+			(*ns)[i] = n
+		} else {
+			*ns = append(*ns, n)
+		}
+		return nil
+	})
+}
+
+func (s *Server) bgpNeighborOp(w http.ResponseWriter, r *http.Request) {
+	addr, op := r.PathValue("addr"), r.PathValue("op")
+	s.mutate(w, r, "/routing", func(c *config.Config) error {
+		ns := c.Routing.BGP.Neighbors
+		i := slices.IndexFunc(ns, func(x config.BGPNeighbor) bool { return x.Address == addr })
+		if i < 0 {
+			return fmt.Errorf("neighbor %s tidak ada", addr)
+		}
+		switch op {
+		case "toggle":
+			ns[i].Disabled = !ns[i].Disabled
+		case "delete":
+			c.Routing.BGP.Neighbors = slices.Delete(ns, i, i+1)
+			s.a.SetBGPPassword(addr, "")
+		default:
+			return fmt.Errorf("operasi %q tidak dikenal", op)
+		}
+		return nil
+	})
+}

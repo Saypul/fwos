@@ -118,9 +118,11 @@ func New(a *apply.Applier) (*Server, error) {
 			}
 			return t.Local().Format("02/01 15:04")
 		},
-		"secs": func(n int) string { return (time.Duration(n) * time.Second).String() },
-		"list": func(v ...string) []string { return v },
-		"div":  func(a, b uint64) uint64 { return a / max(b, 1) },
+		"secs":      func(n int) string { return (time.Duration(n) * time.Second).String() },
+		"list":      func(v ...string) []string { return v },
+		"hasPrefix": strings.HasPrefix,
+		"dur":       func(d time.Duration) string { return d.Round(time.Second).String() },
+		"div":       func(a, b uint64) uint64 { return a / max(b, 1) },
 		"index1": func(l []cakeTin, i int) *cakeTin {
 			if i < len(l) {
 				return &l[i]
@@ -263,6 +265,10 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("POST /nat/forwards/save", s.natForwardSave)
 	authed.HandleFunc("POST /nat/source/save", s.natSourceSave)
 	authed.HandleFunc("POST /nat/{kind}/{id}/{op}", s.natOp)
+	authed.HandleFunc("GET /routing", s.routingPage)
+	authed.HandleFunc("POST /routing", s.routingSettings)
+	authed.HandleFunc("POST /routing/neighbors", s.bgpNeighborSave)
+	authed.HandleFunc("POST /routing/neighbors/{addr}/{op}", s.bgpNeighborOp)
 	authed.HandleFunc("GET /wan", s.wanPage)
 	authed.HandleFunc("POST /wan/settings", s.wanSettings)
 	authed.HandleFunc("POST /wan/gateways/save", s.wanGatewaySave)

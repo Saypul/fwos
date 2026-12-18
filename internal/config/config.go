@@ -48,7 +48,55 @@ type Config struct {
 	Inspect    Inspect     `yaml:"tls_inspect,omitempty"`
 	SNMP       SNMP        `yaml:"snmp,omitempty"`
 	RADIUS     RADIUS      `yaml:"radius,omitempty"`
+	Routing    Routing     `yaml:"routing,omitempty"`
 }
+
+// Routing is dynamic routing with FRR: OSPF inside the network, BGP with
+// providers or other sites.
+type Routing struct {
+	RouterID string `yaml:"router_id,omitempty"` // default: first interface address
+	OSPF     OSPF   `yaml:"ospf,omitempty"`
+	BGP      BGP    `yaml:"bgp,omitempty"`
+}
+
+type OSPF struct {
+	Enabled    bool            `yaml:"enabled,omitempty"`
+	Interfaces []OSPFInterface `yaml:"interfaces,omitempty"`
+	// Redistribute: connected, static.
+	Redistribute []string `yaml:"redistribute,omitempty"`
+	// DefaultOriginate announces this firewall as the way to the internet.
+	DefaultOriginate bool `yaml:"default_originate,omitempty"`
+}
+
+type OSPFInterface struct {
+	Interface string `yaml:"interface"`
+	Area      string `yaml:"area,omitempty"` // dotted or number, default 0
+	Cost      int    `yaml:"cost,omitempty"`
+	// Passive announces the subnet without forming neighbors on it.
+	Passive bool `yaml:"passive,omitempty"`
+}
+
+type BGP struct {
+	ASN uint32 `yaml:"asn,omitempty"` // 0 = off
+	// Networks are the prefixes announced; nothing else is (no transit).
+	Networks  []string      `yaml:"networks,omitempty"`
+	Neighbors []BGPNeighbor `yaml:"neighbors,omitempty"`
+}
+
+type BGPNeighbor struct {
+	Address     string `yaml:"address"`
+	RemoteAS    uint32 `yaml:"remote_as"`
+	Description string `yaml:"description,omitempty"`
+	// Multihop allows a neighbor more than one hop away (eBGP).
+	Multihop int `yaml:"multihop,omitempty"`
+	// DefaultOriginate sends a default route to this neighbor.
+	DefaultOriginate bool `yaml:"default_originate,omitempty"`
+	// MaxPrefixes caps what the neighbor may send (default 100000).
+	MaxPrefixes int  `yaml:"max_prefixes,omitempty"`
+	Disabled    bool `yaml:"disabled,omitempty"`
+}
+
+func (r Routing) Active() bool { return r.OSPF.Enabled || r.BGP.ASN != 0 }
 
 // RADIUS servers sign in panel accounts that are not local (Panel) and
 // captive portal guests (captive.mode radius). The shared secret is kept
@@ -1303,6 +1351,7 @@ func (c *Config) Validate() error {
 	c.validateInspect(add, zones)
 	c.validateSNMP(add, zones)
 	c.validateRADIUS(add)
+	c.validateRouting(add)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
@@ -2626,5 +2675,105 @@ func (c *Config) validateRADIUS(add func(string, ...any)) {
 	}
 	if rd.DefaultRole != "" && !slices.Contains([]string{"admin", "operator", "viewer"}, rd.DefaultRole) {
 		add("radius.default_role must be admin, operator, viewer or empty")
+	}
+}
+
+// RoutingRouterID returns routing.router_id or the first IPv4 interface
+// address.
+func (c *Config) RoutingRouterID() string {
+	if c.Routing.RouterID != "" {
+		return c.Routing.RouterID
+	}
+	for _, i := range c.Interfaces {
+		if p, ok := i.Addr4(); ok {
+			return p.Addr().String()
+		}
+	}
+	return ""
+}
+
+// OSPFArea normalises an area to dotted form.
+func OSPFArea(a string) (string, error) {
+	if a == "" {
+		return "0.0.0.0", nil
+	}
+	if n, err := strconv.ParseUint(a, 10, 32); err == nil {
+		return netip.AddrFrom4([4]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)}).String(), nil
+	}
+	if ip, err := netip.ParseAddr(a); err == nil && ip.Is4() {
+		return ip.String(), nil
+	}
+	return "", fmt.Errorf("area %q must be a number or dotted (0.0.0.0)", a)
+}
+
+func (c *Config) validateRouting(add func(string, ...any)) {
+	rt := c.Routing
+	if !rt.Active() {
+		return
+	}
+	if id, err := netip.ParseAddr(c.RoutingRouterID()); err != nil || !id.Is4() {
+		add("routing.router_id: set an IPv4 address (no interface has one)")
+	}
+	if o := rt.OSPF; o.Enabled {
+		if len(o.Interfaces) == 0 {
+			add("routing.ospf: list the interfaces")
+		}
+		seen := map[string]bool{}
+		for _, oi := range o.Interfaces {
+			where := "routing.ospf interface " + oi.Interface
+			if c.Iface(oi.Interface) == nil {
+				add("%s: unknown interface", where)
+			}
+			if seen[oi.Interface] {
+				add("%s: listed twice", where)
+			}
+			seen[oi.Interface] = true
+			if _, err := OSPFArea(oi.Area); err != nil {
+				add("%s: %v", where, err)
+			}
+			if oi.Cost < 0 || oi.Cost > 65535 {
+				add("%s: cost must be 1..65535", where)
+			}
+		}
+		for _, r := range o.Redistribute {
+			if r != "connected" && r != "static" {
+				add("routing.ospf.redistribute: %q (connected, static)", r)
+			}
+		}
+	}
+	b := rt.BGP
+	if b.ASN == 0 {
+		if len(b.Neighbors) > 0 || len(b.Networks) > 0 {
+			add("routing.bgp: set asn")
+		}
+		return
+	}
+	for _, n := range b.Networks {
+		if p, err := netip.ParsePrefix(n); err != nil || p != p.Masked() {
+			add("routing.bgp.networks %q: not a network prefix (e.g. 203.0.113.0/24)", n)
+		}
+	}
+	seen := map[netip.Addr]bool{}
+	for _, n := range b.Neighbors {
+		where := "routing.bgp neighbor " + n.Address
+		a, err := netip.ParseAddr(n.Address)
+		if err != nil {
+			add("%s: not an IP address", where)
+		} else if seen[a] {
+			add("%s: listed twice", where)
+		}
+		seen[a] = true
+		if n.RemoteAS == 0 {
+			add("%s: set remote_as", where)
+		}
+		if !commentRe.MatchString(n.Description) {
+			add("%s: description: plain text only", where)
+		}
+		if n.Multihop < 0 || n.Multihop > 255 {
+			add("%s: multihop must be 1..255", where)
+		}
+		if n.MaxPrefixes < 0 {
+			add("%s: max_prefixes must be positive", where)
+		}
 	}
 }

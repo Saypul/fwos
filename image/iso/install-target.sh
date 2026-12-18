@@ -45,6 +45,8 @@ for unit in nftables.service suricata.service keepalived.service conntrackd.serv
 	systemctl disable "$unit" 2>/dev/null || true
 	systemctl mask "$unit"
 done
+# FRR runs only when routing: is configured (fwctl apply enables it).
+systemctl disable frr.service 2>/dev/null || true
 
 # Remember the address the installer used (in-target shares the
 # installer's network namespace) so the wizard can offer it as the

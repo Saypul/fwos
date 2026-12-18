@@ -1,0 +1,78 @@
+package web
+
+import (
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+
+	"fwos/internal/config"
+)
+
+func TestRoutingPanel(t *testing.T) {
+	old := vtysh
+	defer func() { vtysh = old }()
+	vtysh = func(cmd string) ([]byte, error) {
+		if strings.Contains(cmd, "ospf") {
+			return os.ReadFile("testdata/frr-ospf.json")
+		}
+		return os.ReadFile("testdata/frr-bgp.json")
+	}
+	ts, cl, a := newTestServer(t)
+	page := body(t)(cl.PostForm(ts.URL+"/login", url.Values{"password": {"correct-horse-battery"}}))
+	csrf := csrfRe.FindStringSubmatch(page)[1]
+	c, _ := config.Load(a.CandidatePath())
+	in, lan := c.Interfaces[0].Name, c.Interfaces[len(c.Interfaces)-1].Name
+	body(t)(cl.PostForm(ts.URL+"/routing", url.Values{"csrf": {csrf}, "ospf": {"on"}, "ospf_" + in: {"on"}, "area_" + in: {"0"},
+		"ospf_" + lan: {"on"}, "passive_" + lan: {"on"}, "cost_" + lan: {"20"}, "redistribute": {"static"}, "asn": {"65001"}, "networks": {"10.10.1.0/24"}}))
+	if page := body(t)(cl.PostForm(ts.URL+"/routing/neighbors", url.Values{"csrf": {csrf}, "address": {"bukan-ip"}, "remote_as": {"1"}})); !strings.Contains(page, "bukan IP") {
+		t.Error("bad neighbor accepted")
+	}
+	body(t)(cl.PostForm(ts.URL+"/routing/neighbors", url.Values{"csrf": {csrf}, "address": {"10.255.0.1"}, "remote_as": {"65002"},
+		"description": {"ISP uji"}, "password": {"md5-rahasia"}}))
+	cand := string(mustRead(t, a.CandidatePath()))
+	if strings.Contains(cand, "md5-rahasia") || !strings.Contains(cand, "remote_as: 65002") || !strings.Contains(cand, "passive: true") {
+		t.Fatalf("candidate:\n%s", cand)
+	}
+	c, _ = config.Load(a.CandidatePath())
+	if err := a.Apply(c, 0); err != nil {
+		t.Fatal(err)
+	}
+	frr := string(mustRead(t, a.Root+"/etc/frr/frr.conf"))
+	for _, want := range []string{"neighbor 10.255.0.1 password md5-rahasia", "ip ospf passive", "ip ospf cost 20", "redistribute static", "network 10.10.1.0/24"} {
+		if !strings.Contains(frr, want) {
+			t.Errorf("frr.conf lacks %q", want)
+		}
+	}
+	if st, _ := os.Stat(a.Root + "/etc/frr/frr.conf"); st.Mode().Perm() != 0o600 {
+		t.Errorf("frr.conf mode %v", st.Mode())
+	}
+	if d := string(mustRead(t, a.Root+"/etc/systemd/networkd.conf.d/90-fwos.conf")); !strings.Contains(d, "ManageForeignRoutes=no") {
+		t.Error("networkd drop-in")
+	}
+	nft := string(mustRead(t, a.Root+"/etc/fwos/nftables.nft"))
+	if !strings.Contains(nft, `ip saddr { 10.255.0.1 } tcp dport 179`) || !strings.Contains(nft, "ip protocol ospf") {
+		t.Error("nft rules for routing")
+	}
+	page = body(t)(cl.Get(ts.URL + "/routing"))
+	for _, want := range []string{"Full/DR", "Established", "ISP uji", ">MD5<", "172.31.250.20"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("routing page lacks %q", want)
+		}
+	}
+	// Turning routing off removes FRR's files.
+	body(t)(cl.PostForm(ts.URL+"/routing/neighbors/10.255.0.1/delete", url.Values{"csrf": {csrf}}))
+	body(t)(cl.PostForm(ts.URL+"/routing", url.Values{"csrf": {csrf}}))
+	c, _ = config.Load(a.CandidatePath())
+	if err := a.Apply(c, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"/etc/frr/frr.conf", "/etc/systemd/networkd.conf.d/90-fwos.conf"} {
+		if _, err := os.Stat(a.Root + f); err == nil {
+			t.Errorf("%s left behind", f)
+		}
+	}
+	if len(a.BGPPasswords()) != 0 {
+		t.Error("password of a deleted neighbor kept")
+	}
+}

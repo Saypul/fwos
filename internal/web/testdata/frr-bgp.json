@@ -1,0 +1,45 @@
+{
+"ipv4Unicast":{
+  "routerId":"172.31.250.10",
+  "as":65001,
+  "vrfId":0,
+  "vrfName":"default",
+  "tableVersion":3,
+  "ribCount":5,
+  "ribMemory":760,
+  "peerCount":1,
+  "peerMemory":16904,
+  "peers":{
+    "172.31.250.20":{
+      "hostname":"c2ed8df1708d",
+      "softwareVersion":"n/a",
+      "remoteAs":65002,
+      "localAs":65001,
+      "version":4,
+      "msgRcvd":12,
+      "msgSent":11,
+      "tableVersion":3,
+      "outq":0,
+      "inq":0,
+      "peerUptime":"00:00:41",
+      "peerUptimeMsec":41000,
+      "peerUptimeEstablishedEpoch":1797555998,
+      "pfxRcd":2,
+      "pfxSnt":1,
+      "state":"Established",
+      "peerState":"OK",
+      "connectionsEstablished":1,
+      "connectionsDropped":0,
+      "desc":"ISP uji",
+      "idType":"ipv4"
+    }
+  },
+  "failedPeers":0,
+  "displayedPeers":1,
+  "totalPeers":1,
+  "dynamicPeers":0,
+  "bestPath":{
+    "multiPathRelax":"false"
+  }
+}
+}

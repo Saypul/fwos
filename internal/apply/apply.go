@@ -49,7 +49,13 @@ const (
 	ovpnUnit     = "fwos-openvpn"
 	aptConf      = "etc/apt/apt.conf.d/52fwos-auto-upgrades"
 	snmpConf     = "etc/fwos/snmpd.conf"
-	snmpUnit     = "fwos-snmpd"
+	frrConf      = "etc/frr/frr.conf"
+	frrDaemons   = "etc/frr/daemons"
+	frrUnit      = "frr"
+	networkdDrop = "etc/systemd/networkd.conf.d/90-fwos.conf"
+	// BGPPasswordFile holds the TCP-MD5 passwords by neighbor (JSON).
+	BGPPasswordFile = "etc/fwos/bgp-secret.json"
+	snmpUnit        = "fwos-snmpd"
 	// SNMPSecretFile holds the community and v3 passwords (JSON).
 	SNMPSecretFile = "etc/fwos/snmp-secret.json"
 	// IPsecPSKFile holds the pre-shared keys by tunnel name (JSON).
@@ -89,7 +95,7 @@ func (a *Applier) pendingPath() string   { return a.p("etc/fwos/rollback/pending
 
 // installed lists the system files fwos owns, relative to Root.
 func (a *Applier) installed() ([]string, error) {
-	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf, qosScript, haConf, ctdConf, ipsecConf, ipsecSecrets, ovpnConf, aptConf, snmpConf}
+	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf, qosScript, haConf, ctdConf, ipsecConf, ipsecSecrets, ovpnConf, aptConf, snmpConf, frrConf, frrDaemons, networkdDrop}
 	nd, err := filepath.Glob(a.p("etc/systemd/network/" + render.NetworkdPrefix + "*"))
 	if err != nil {
 		return nil, err
@@ -131,6 +137,12 @@ func target(name string) string {
 		return aptConf
 	case name == render.SNMPConf:
 		return snmpConf
+	case name == render.FRRConf:
+		return frrConf
+	case name == render.FRRDaemons:
+		return frrDaemons
+	case name == render.NetworkdConf:
+		return networkdDrop
 	case name == render.ConntrackdConf:
 		return ctdConf
 	case name == ipsecSecretsName:
@@ -201,6 +213,8 @@ func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string
 	prevQoS, _ := os.ReadFile(a.p(qosScript))
 	prevHA, _ := os.ReadFile(a.p(haConf))
 	prevSNMP, _ := os.ReadFile(a.p(snmpConf))
+	prevFRR := a.frrState()
+	prevDrop, _ := os.ReadFile(a.p(networkdDrop))
 	prevCtd, _ := os.ReadFile(a.p(ctdConf))
 	prevIPsec, _ := os.ReadFile(a.p(ipsecConf))
 	prevIPsec = append(prevIPsec, a.readIPsecSecrets()...)
@@ -224,6 +238,13 @@ func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string
 	if conf := render.SNMPd(c, a.snmpSecretForApply(c)); conf != "" {
 		files[render.SNMPConf] = conf
 	}
+	frr, err := render.FRR(c, a.BGPPasswords())
+	if err != nil {
+		return err
+	}
+	if frr != "" {
+		files[render.FRRConf] = frr
+	}
 	files[ipsecSecretsName] = render.SwanctlSecrets(c, a.IPsecPSK())
 	if render.Swanctl(c) == "" {
 		delete(files, ipsecSecretsName)
@@ -235,7 +256,7 @@ func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string
 	if err := c.Save(a.RunningPath()); err != nil {
 		return err
 	}
-	if err := a.activate(string(prevWG), prevIDS, string(prevDNS), string(prevNTP), string(prevQoS), string(prevHA), string(prevCtd), string(prevIPsec), string(prevSNMP)); err != nil {
+	if err := a.activate(string(prevWG), prevIDS, string(prevDNS), string(prevNTP), string(prevQoS), string(prevHA), string(prevCtd), string(prevIPsec), string(prevSNMP), prevFRR, string(prevDrop)); err != nil {
 		a.restoreAndActivate()
 		return fmt.Errorf("activation failed, previous state restored: %w", err)
 	}
@@ -345,7 +366,7 @@ func (a *Applier) removeOwned() error {
 		return err
 	}
 	for _, rel := range files {
-		if strings.HasPrefix(rel, "etc/systemd/network/") || rel == wgConf || strings.HasPrefix(rel, "etc/fwos/suricata") || rel == dnsConf || rel == ntpConf || rel == haConf || rel == ctdConf || rel == ipsecConf || rel == ipsecSecrets || rel == ovpnConf || rel == snmpConf {
+		if strings.HasPrefix(rel, "etc/systemd/network/") || rel == wgConf || strings.HasPrefix(rel, "etc/fwos/suricata") || rel == dnsConf || rel == ntpConf || rel == haConf || rel == ctdConf || rel == ipsecConf || rel == ipsecSecrets || rel == ovpnConf || rel == snmpConf || rel == frrConf || rel == frrDaemons || rel == networkdDrop {
 			if err := os.Remove(a.p(rel)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -387,7 +408,7 @@ func (a *Applier) restoreFiles() error {
 // attempting activation even if restoring a file failed.
 func (a *Applier) restoreAndActivate() error {
 	err := a.restoreFiles()
-	if aerr := a.activate("", "", "", "\x00", "\x00", "", "", "\x00", ""); err == nil {
+	if aerr := a.activate("", "", "", "\x00", "\x00", "", "", "\x00", "", "", "\x00"); err == nil {
 		err = aerr
 	}
 	if aerr := a.activateService(ovpnConf, ovpnUnit, "", "/usr/sbin/openvpn", "openvpn"); err == nil {
@@ -417,7 +438,7 @@ func (a *Applier) WGStore() wireguard.Store { return wireguard.Store{Dir: a.p("e
 
 // activate loads everything that was installed. prevWG / prevIDS describe
 // the state before this change ("" forces a restart).
-func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP, prevQoS, prevHA, prevCtd, prevIPsec, prevSNMP string) error {
+func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP, prevQoS, prevHA, prevCtd, prevIPsec, prevSNMP, prevFRR, prevDrop string) error {
 	nft := a.p("etc/fwos/nftables.nft")
 	if _, err := os.Stat(nft); err == nil {
 		if err := a.Run("nft", "-f", nft); err != nil {
@@ -458,6 +479,9 @@ func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP, prevQoS, prevHA, p
 		return err
 	}
 	if err := a.activateService(snmpConf, snmpUnit, prevSNMP, "/usr/sbin/snmpd", "snmpd"); err != nil {
+		return err
+	}
+	if err := a.activateRouting(prevFRR, prevDrop); err != nil {
 		return err
 	}
 	return a.activateIDS(prevIDS)
@@ -598,7 +622,7 @@ func writeFile(path string, b []byte) error {
 	tmp := path + ".tmp"
 	// WireGuard configs, IPsec and SNMP secrets carry keys, also in rollback snapshots.
 	mode := os.FileMode(0o644)
-	if strings.Contains(path, "wireguard") || strings.Contains(path, "swanctl") || strings.Contains(path, "psk") || strings.Contains(path, "snmp") {
+	if strings.Contains(path, "wireguard") || strings.Contains(path, "swanctl") || strings.Contains(path, "psk") || strings.Contains(path, "snmp") || strings.Contains(path, "frr.conf") || strings.Contains(path, "bgp-secret") {
 		mode = 0o600
 	}
 	if err := os.WriteFile(tmp, b, mode); err != nil {
@@ -765,6 +789,7 @@ func (a *Applier) RefreshSecrets() error {
 	prevIPsec, _ := os.ReadFile(a.p(ipsecConf))
 	prevIPsec = append(prevIPsec, a.readIPsecSecrets()...)
 	prevSNMP, _ := os.ReadFile(a.p(snmpConf))
+	prevFRR := a.frrState()
 	if render.Swanctl(c) != "" {
 		if err := writeFile(a.p(ipsecSecrets), []byte(render.SwanctlSecrets(c, a.IPsecPSK()))); err != nil {
 			return err
@@ -777,8 +802,75 @@ func (a *Applier) RefreshSecrets() error {
 	} else {
 		os.Remove(a.p(snmpConf))
 	}
+	if conf, err := render.FRR(c, a.BGPPasswords()); err == nil && conf != "" {
+		if err := writeFile(a.p(frrConf), []byte(conf)); err != nil {
+			return err
+		}
+	}
 	if err := a.activateIPsec(string(prevIPsec)); err != nil {
 		return err
 	}
-	return a.activateService(snmpConf, snmpUnit, string(prevSNMP), "/usr/sbin/snmpd", "snmpd")
+	if err := a.activateService(snmpConf, snmpUnit, string(prevSNMP), "/usr/sbin/snmpd", "snmpd"); err != nil {
+		return err
+	}
+	drop, _ := os.ReadFile(a.p(networkdDrop))
+	return a.activateRouting(prevFRR, string(drop))
+}
+
+func (a *Applier) frrState() string {
+	conf, _ := os.ReadFile(a.p(frrConf))
+	d, _ := os.ReadFile(a.p(frrDaemons))
+	return string(conf) + string(d)
+}
+
+// activateRouting restarts networkd when its foreign-route setting
+// changed, and runs FRR while it has a configuration ("\x00" prev =
+// unknown, after a rollback).
+func (a *Applier) activateRouting(prevFRR, prevDrop string) error {
+	drop, _ := os.ReadFile(a.p(networkdDrop))
+	if string(drop) != prevDrop {
+		if err := a.Run("systemctl", "restart", "systemd-networkd"); err != nil {
+			return err
+		}
+	}
+	if _, err := os.Stat(a.p(frrConf)); errors.Is(err, os.ErrNotExist) {
+		if prevFRR != "" {
+			a.Run("systemctl", "disable", "--now", frrUnit)
+		}
+		return nil
+	}
+	if err := a.need("/usr/lib/frr/zebra", "frr"); err != nil {
+		return err
+	}
+	if err := a.Run("systemctl", "enable", frrUnit); err != nil {
+		return err
+	}
+	if a.frrState() != prevFRR {
+		return a.Run("systemctl", "restart", frrUnit)
+	}
+	return a.Run("systemctl", "start", frrUnit)
+}
+
+// BGPPasswords returns the stored TCP-MD5 passwords by neighbor address.
+func (a *Applier) BGPPasswords() map[string]string {
+	m := map[string]string{}
+	if b, err := os.ReadFile(a.p(BGPPasswordFile)); err == nil {
+		json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+// SetBGPPassword stores (or with "" removes) a neighbor's password.
+func (a *Applier) SetBGPPassword(addr, pw string) error {
+	m := a.BGPPasswords()
+	if pw == "" {
+		delete(m, addr)
+	} else {
+		m[addr] = pw
+	}
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFile(a.p(BGPPasswordFile), b)
 }

@@ -262,6 +262,29 @@ Menu **Jaringan → Multi-WAN** atau `wan:` di `config.yaml`. Setiap gateway (`i
 
 Monitor berjalan di dalam `fwos-web`. Route cadangan per gateway (metric 100+prioritas) dipasang networkd, jadi bila monitor berhenti internet tetap jalan lewat urutan prioritas. Gateway pertama yang ditambahkan dari panel otomatis mengambil alih route default statis yang ada. Status di panel atau `fwctl wan`. Untuk internet keluar lewat beberapa link biasanya juga perlu source NAT masquerade ke zona link-link itu.
 
+### Routing dinamis (OSPF, BGP)
+
+Menu **Jaringan → Routing dinamis** atau `routing:` di `config.yaml`, dijalankan oleh FRR (`frr.service`, dinyalakan otomatis bila dipakai):
+
+```yaml
+routing:
+  router_id: 10.255.0.2          # default: alamat IPv4 interface pertama
+  ospf:
+    enabled: true
+    interfaces:
+      - { interface: upstream, area: 0 }
+      - { interface: downstream, passive: true, cost: 20 }   # diumumkan, tanpa neighbor
+    redistribute: [static]
+    default_originate: true
+  bgp:
+    asn: 65001
+    networks: [203.0.113.0/24]    # hanya ini yang diumumkan (tidak pernah transit)
+    neighbors:
+      - { address: 198.51.100.1, remote_as: 64500, description: ISP utama }
+```
+
+Password TCP-MD5 per neighbor disimpan di `/etc/fwos/bgp-secret.json` (panel), bukan di `config.yaml`. Prefix yang diterima dibatasi `max_prefixes` (default 100000). Firewall membuka OSPF hanya di interface OSPF yang tidak passive dan TCP 179 hanya dari alamat neighbor. Selama routing aktif, networkd diset `ManageForeignRoutes=no` agar tidak menghapus route FRR. Status neighbor OSPF dan sesi BGP tampil di panel (`vtysh` di console).
+
 ### Policy-based routing
 
 `wan.policies` (Jaringan → Multi-WAN → Kebijakan routing) mengirim koneksi tertentu lewat gateway tertentu, misalnya zona tamu lewat ISP2 atau VoIP (udp 5060) lewat ISP1. Kriteria: `from` (zona) dan/atau `src`, opsional `dst`, `proto`, `ports`; kebijakan pertama yang cocok yang dipakai. Bila gateway-nya down, trafik ikut route default (gateway lain); `strict: true` membuatnya tetap di gateway itu (putus daripada lewat jalur lain). Trafik antar jaringan internal tidak terpengaruh. Selain itu, koneksi yang **masuk** lewat sebuah gateway (port forward, akses panel lewat ISP cadangan) selalu dibalas lewat gateway yang sama.
@@ -587,6 +610,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] Routing dinamis OSPF dan BGP (FRR)
 - [x] RADIUS untuk login panel dan captive portal
 - [x] Policy-based routing (per zona/alamat/port, failover atau strict)
 - [x] SNMP v2c/v3 dengan trap

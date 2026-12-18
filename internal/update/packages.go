@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
 // Packages are the Debian packages features of newer releases need. A
 // system installed from an older ISO gets them on its next start of
 // fwos-web (EnsurePackages), since the old updater does not know them.
-var Packages = []string{"dnsmasq-base", "chrony", "keepalived", "conntrackd", "strongswan-swanctl", "charon-systemd", "openvpn", "unattended-upgrades", "snmpd"}
+var Packages = []string{"dnsmasq-base", "chrony", "keepalived", "conntrackd", "strongswan-swanctl", "charon-systemd", "openvpn", "unattended-upgrades", "snmpd", "frr"}
 
 // Missing returns the packages of list that dpkg does not have installed.
 func Missing(list []string) []string {
@@ -46,6 +47,11 @@ func EnsurePackages(ctx context.Context) ([]string, error) {
 	for _, u := range []string{"keepalived.service", "conntrackd.service", "snmpd.service"} {
 		exec.Command("systemctl", "disable", "--now", u).Run()
 		exec.Command("systemctl", "mask", u).Run()
+	}
+	// FRR starts with Debian's sample config on install; fwos enables it
+	// when routing: is configured.
+	if slices.Contains(miss, "frr") {
+		exec.Command("systemctl", "disable", "--now", "frr.service").Run()
 	}
 	return miss, nil
 }
