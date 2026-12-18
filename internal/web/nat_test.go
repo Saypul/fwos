@@ -83,12 +83,12 @@ func TestNATAndWANPanel(t *testing.T) {
 	if page := post("/wan/gateways/save", url.Values{"name": {"isp3"}, "interface": {"upstream"}, "via": {"10.255.0.1"}, "monitor": {"8.8.8.8"}}); !strings.Contains(page, "used by another gateway") {
 		t.Error("shared monitor accepted")
 	}
-	post("/wan/settings", url.Values{"mode": {"balance"}, "interval": {"10"}, "down_after": {"4"}})
-	if w := cand().WAN; w.Mode != "balance" || w.Interval != 10 || w.DownAfter != 4 {
+	post("/wan/settings", url.Values{"mode": {"balance"}, "sticky": {"host"}, "interval": {"10"}, "down_after": {"4"}})
+	if w := cand().WAN; w.Mode != "balance" || w.Sticky != "host" || w.Interval != 10 || w.DownAfter != 4 {
 		t.Errorf("settings = %+v", w)
 	}
 	page = body(t)(cl.Get(ts.URL + "/wan"))
-	for _, want := range []string{"utama", "isp2", "belum dicek", `href="/wan" class="on"`} {
+	for _, want := range []string{"utama", "isp2", "belum dicek", `href="/wan" class="on"`, `<option value="host" selected>`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("wan page lacks %q", want)
 		}

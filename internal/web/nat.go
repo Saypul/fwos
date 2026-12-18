@@ -129,8 +129,42 @@ func (s *Server) wanPage(w http.ResponseWriter, r *http.Request) {
 	if i := slices.IndexFunc(c.WAN.Policies, func(x config.WANPolicy) bool { return x.Name == r.URL.Query().Get("policy") }); i >= 0 {
 		pol = c.WAN.Policies[i]
 	}
+	cnt := ruleCounters()
 	s.render(w, r, "wan", c, map[string]any{"State": s.wan.Status(), "RunActive": run.WAN.Active(), "DefaultRoutes": def, "Edit": edit,
-		"Policy": pol, "Counters": ruleCounters(), "Protos": config.Protos})
+		"Policy": pol, "Counters": cnt, "Protos": config.Protos, "Load": wanLoad(run, cnt)})
+}
+
+// gwLoad is a gateway's part of the traffic: Share is its weight's
+// percentage in balance mode, Conns the connections that went out through
+// it since the ruleset was loaded.
+type gwLoad struct {
+	Share, ConnPct int
+	Conns          uint64
+}
+
+func wanLoad(c *config.Config, cnt map[string]counter) map[string]gwLoad {
+	res := map[string]gwLoad{}
+	weights, conns := 0, uint64(0)
+	for _, g := range c.WAN.Gateways {
+		if !g.Disabled {
+			weights += g.Weight
+			conns += cnt["wan-"+g.Name].Packets
+		}
+	}
+	for _, g := range c.WAN.Gateways {
+		if g.Disabled {
+			continue
+		}
+		l := gwLoad{Conns: cnt["wan-"+g.Name].Packets}
+		if c.WAN.Mode == "balance" && weights > 0 {
+			l.Share = (g.Weight*100 + weights/2) / weights
+		}
+		if conns > 0 {
+			l.ConnPct = int((l.Conns*100 + conns/2) / conns)
+		}
+		res[g.Name] = l
+	}
+	return res
 }
 
 func (s *Server) wanSettings(w http.ResponseWriter, r *http.Request) {
@@ -143,6 +177,9 @@ func (s *Server) wanSettings(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		c.WAN.Mode = r.PostFormValue("mode")
+		if v := r.PostFormValue("sticky"); v != "" {
+			c.WAN.Sticky = v
+		}
 		return nil
 	})
 }

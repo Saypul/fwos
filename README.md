@@ -34,7 +34,7 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **Aman diubah** | Konfigurasi *kandidat* vs *berjalan* dengan diff; **commit-confirm** (rollback otomatis bila tidak dikonfirmasi, juga setelah reboot); akses manajemen tidak bisa terkunci oleh rule sendiri. |
 | **Monitoring** | Dashboard, grafik trafik RX/TX per interface (1 jam / 24 jam), viewer log drop real-time dengan filter dan "teratas". |
 | **NAT** | Port forward (DNAT, TCP/UDP, rentang port, batasi sumber, IPv4 & IPv6) dengan rule forward otomatis; source NAT masquerade atau ke alamat tetap. |
-| **Multi-WAN** | Beberapa koneksi internet dengan pemantauan ping per gateway; **failover** otomatis (hitungan detik) atau **load balancing** berbobot; status, latensi, loss dan riwayat kejadian di panel; `fwctl wan`. |
+| **Multi-WAN** | Beberapa koneksi internet dengan pemantauan ping per gateway; **failover** otomatis (hitungan detik) atau **load balancing** berbobot per koneksi atau per perangkat, koneksi yang berjalan tidak dipindah saat route berubah; status, latensi, loss dan riwayat kejadian di panel; `fwctl wan`. |
 | **QoS** | Shaping link internet dengan **CAKE** (upload dan download lewat IFB): tanpa bufferbloat, bandwidth adil per perangkat; **prioritas** voice/video/normal/bulk berdasarkan port/alamat (DSCP, juga untuk arah download lewat conntrack); **batas bandwidth** per perangkat atau per grup; statistik per prioritas (byte, drop, delay). |
 | **Geo-IP** | Blokir negara tertentu atau **hanya izinkan** negara tertentu untuk koneksi masuk (opsional juga koneksi keluar); data negara diperbarui otomatis; cek negara sebuah IP; jaringan sendiri dan gateway tidak pernah terblokir. |
 | **Captive portal** | Jaringan tamu dengan halaman login (klik setuju, password bersama, atau **voucher** sekali pakai yang bisa dicetak); HP/laptop membuka portal sendiri; walled garden; daftar perangkat dan tombol putus; sesi bertahan saat Terapkan. |
@@ -258,7 +258,25 @@ Menu **Jaringan → Multi-WAN** atau `wan:` di `config.yaml`. Setiap gateway (`i
 | Mode | Route default |
 |---|---|
 | `failover` | gateway sehat dengan `priority` terkecil |
-| `balance` | semua gateway sehat (multipath per koneksi, sesuai `weight`) |
+| `balance` | semua gateway sehat, dibagi sesuai `weight` |
+
+Pembagian beban mode `balance` diatur `sticky`:
+
+| `sticky` | Pembagian |
+|---|---|
+| `connection` (default) | tiap koneksi baru (alamat dan port) dibagi lewat multipath kernel; paling rata |
+| `host` | hash alamat sumber: semua koneksi satu perangkat internal lewat gateway yang sama selama gateway itu up. Pakai bila ada situs (bank, game, login) yang menolak sesi dari dua IP publik |
+
+```yaml
+wan:
+  mode: balance
+  sticky: host
+  gateways:
+    - { name: isp1, interface: wan1, via: 45.0.0.1, monitor: 1.1.1.1, weight: 3 }    # 75%
+    - { name: isp2, interface: wan2, via: 100.64.0.1, monitor: 8.8.8.8, weight: 1 }  # 25%
+```
+
+Di kedua mode, koneksi dicatat ke gateway yang dipakai paket pertamanya (ct mark) dan tetap di sana sampai selesai, walau route default berubah: misalnya koneksi yang dibuka lewat ISP cadangan saat ISP utama down tidak diputus ketika ISP utama kembali. Koneksi lewat gateway yang down tetap berakhir (alamat NAT-nya milik link itu); perangkat yang hash-nya jatuh ke gateway down sementara memakai gateway lain. Kolom **Koneksi** di panel menghitung koneksi per gateway sejak aturan terakhir diterapkan.
 
 Monitor berjalan di dalam `fwos-web`. Route cadangan per gateway (metric 100+prioritas) dipasang networkd, jadi bila monitor berhenti internet tetap jalan lewat urutan prioritas. Gateway pertama yang ditambahkan dari panel otomatis mengambil alih route default statis yang ada. Status di panel atau `fwctl wan`. Untuk internet keluar lewat beberapa link biasanya juga perlu source NAT masquerade ke zona link-link itu.
 

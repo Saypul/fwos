@@ -570,7 +570,11 @@ type PortForward struct {
 // "balance" spreads connections over all healthy ones by weight. Each
 // gateway is probed by pinging Monitor through it.
 type WAN struct {
-	Mode      string    `yaml:"mode,omitempty"`
+	Mode string `yaml:"mode,omitempty"`
+	// Sticky picks what "balance" spreads: "connection" (each new
+	// connection on its own) or "host" (all connections of one internal
+	// address go out of the same gateway while it is up).
+	Sticky    string    `yaml:"sticky,omitempty"`
 	Interval  int       `yaml:"interval,omitempty"`   // seconds between probes
 	DownAfter int       `yaml:"down_after,omitempty"` // failed probes in a row before a gateway is down
 	Gateways  []Gateway `yaml:"gateways,omitempty"`
@@ -1047,6 +1051,9 @@ func (c *Config) ApplyDefaults() {
 	}
 	if c.WAN.Mode == "" {
 		c.WAN.Mode = "failover"
+	}
+	if c.WAN.Sticky == "" {
+		c.WAN.Sticky = "connection"
 	}
 	if c.WAN.Interval == 0 {
 		c.WAN.Interval = 5
@@ -1979,6 +1986,9 @@ func (c *Config) validateWAN(add func(string, ...any)) {
 	}
 	if w.Mode != "failover" && w.Mode != "balance" {
 		add("wan.mode must be failover or balance")
+	}
+	if w.Sticky != "" && w.Sticky != "connection" && w.Sticky != "host" {
+		add("wan.sticky must be connection or host")
 	}
 	if w.Interval < 1 || w.Interval > 300 {
 		add("wan.interval must be 1..300 seconds")

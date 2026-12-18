@@ -44,6 +44,9 @@ func pbr(c *config.Config, w *nftWriter) (string, error) {
 			lines = append(lines, fresh+l)
 		}
 	}
+	if l := balanceByHost(c); l != "" {
+		lines = append(lines, fresh+l)
+	}
 	restore := "\t\tct mark and 0x0000ff00 != 0x00000000 meta mark set ct mark and 0x0000ff00\n"
 	var b strings.Builder
 	b.WriteString("\tchain pbr {\n\t\ttype filter hook prerouting priority mangle; policy accept;\n")
@@ -52,7 +55,63 @@ func pbr(c *config.Config, w *nftWriter) (string, error) {
 	}
 	b.WriteString(restore + "\t}\n\n")
 	b.WriteString("\tchain pbr_out {\n\t\ttype route hook output priority mangle; policy accept;\n" + restore + "\t}\n\n")
+	// A connection stays on the gateway its first packet left through, so
+	// it is not moved (and broken by the other link's NAT address) when the
+	// default route changes as gateways go down and come back.
+	b.WriteString("\tchain pbr_pin {\n\t\ttype filter hook postrouting priority mangle; policy accept;\n")
+	devs := map[string]int{}
+	for _, i := range balanced(c) {
+		devs[c.Iface(c.WAN.Gateways[i].Interface).Device()]++
+	}
+	for _, i := range balanced(c) {
+		g := c.WAN.Gateways[i]
+		dev := c.Iface(g.Interface).Device()
+		hop := ""
+		if devs[dev] > 1 {
+			hop = "rt ip nexthop " + g.Via + " "
+		}
+		fmt.Fprintf(&b, "\t\tmeta nfproto ipv4 ct mark and 0x0000ff00 == 0x00000000 oifname \"%s\" %s%s counter comment \"fwos:wan-%s\"\n", dev, hop, set(config.PBRMark(i, false)), g.Name)
+	}
+	b.WriteString("\t}\n\n")
 	return b.String(), nil
+}
+
+// balanced returns the indexes of the gateways in use.
+func balanced(c *config.Config) []int {
+	var out []int
+	for i, g := range c.WAN.Gateways {
+		if !g.Disabled && c.Iface(g.Interface) != nil {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// balanceByHost spreads internal addresses over the gateways by weight
+// (sticky "host"): a hash of the source address picks the gateway's table.
+// Only the packet mark is set; pbr_pin records the gateway actually used,
+// which is another one while the picked gateway is down.
+func balanceByHost(c *config.Config) string {
+	gws := balanced(c)
+	if c.WAN.Mode != "balance" || c.WAN.Sticky != "host" || len(gws) < 2 {
+		return ""
+	}
+	total := 0
+	for _, i := range gws {
+		total += c.WAN.Gateways[i].Weight
+	}
+	var elems []string
+	from := 0
+	for _, i := range gws {
+		to := from + c.WAN.Gateways[i].Weight - 1
+		r := fmt.Sprint(from)
+		if to > from {
+			r = fmt.Sprintf("%d-%d", from, to)
+		}
+		elems = append(elems, fmt.Sprintf("%s : 0x%08x", r, config.PBRMark(i, false)))
+		from = to + 1
+	}
+	return fmt.Sprintf(`meta nfproto ipv4 meta mark set jhash ip saddr mod %d map { %s } comment "fwos:wan-host"`, total, strings.Join(elems, ", "))
 }
 
 // pbrNetworkd returns the routes and rules of gateway i for its .network
