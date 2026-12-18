@@ -9,39 +9,27 @@
 </div>
 {{with $d.StatusErr}}<p class="flash warn">{{.}}</p>{{end}}
 
-{{if $d.Live}}
-<div class="split even">
-<section class="panel">
-  <div class="panel-head"><h2 class="panel-title">Neighbor OSPF</h2></div>
-  <div class="table-wrap flush"><table><thead><tr><th>Router ID</th><th>Alamat</th><th>Interface</th><th>Status</th><th class="num">Naik</th></tr></thead>
-  <tbody>{{range $d.OSPF}}<tr><td><code>{{.ID}}</code></td><td><code>{{.Address}}</code></td><td>{{.Interface}}</td>
-    <td>{{if hasPrefix .State "Full"}}<span class="pill ok">{{.State}}</span>{{else}}<span class="pill warn">{{.State}}</span>{{end}}</td><td class="num">{{dur .Up}}</td></tr>
-  {{else}}<tr><td colspan="5" class="muted">Belum ada neighbor.</td></tr>{{end}}</tbody></table></div>
-</section>
-<section class="panel">
-  <div class="panel-head"><h2 class="panel-title">Sesi BGP</h2></div>
-  <div class="table-wrap flush"><table><thead><tr><th>Neighbor</th><th>AS</th><th>Status</th><th class="num">Prefix masuk</th><th class="num">Keluar</th><th>Sejak</th></tr></thead>
-  <tbody>{{range $d.BGP}}<tr><td><code>{{.Address}}</code>{{with .Desc}} <small class="muted">{{.}}</small>{{end}}</td><td>{{.RemoteAS}}</td>
-    <td>{{if eq .State "Established"}}<span class="pill ok">Established</span>{{else}}<span class="pill bad">{{.State}}</span>{{end}}</td>
-    <td class="num">{{.Received}}</td><td class="num">{{.Sent}}</td><td>{{.Uptime}}</td></tr>
-  {{else}}<tr><td colspan="6" class="muted">Belum ada sesi.</td></tr>{{end}}</tbody></table></div>
-</section>
-</div>
-{{end}}
+<p class="muted">Urutan: <b>1</b> Router ID, lalu <b>2</b> OSPF dan/atau <b>3</b> BGP beserta <b>4</b> neighbor-nya. Simpan tiap bagian, klik <b>Terapkan</b> di atas, lalu lihat status tetangga di bagian bawah. Rule firewall untuk OSPF (di interface OSPF yang tidak passive) dan BGP (TCP 179 dari alamat neighbor) dibuat otomatis.</p>
 
 <section class="panel">
-  <div class="panel-head"><h2 class="panel-title">Pengaturan</h2></div>
-  <form class="form panel-body" method="post" action="/routing"><input type="hidden" name="csrf" value="{{$csrf}}">
-    <div class="grid">
-      <label>Router ID <small class="muted">kosong = {{$d.RouterID}}</small><input name="router_id" value="{{$rt.RouterID}}" placeholder="{{$d.RouterID}}"></label>
-    </div>
-    <h3><label class="check"><input type="checkbox" name="ospf" {{if $rt.OSPF.Enabled}}checked{{end}}> OSPF</label></h3>
-    <div class="table-wrap"><table><thead><tr><th>Interface</th><th>Ikut OSPF</th><th>Area</th><th>Cost</th><th>Passive <small class="muted">umumkan saja</small></th></tr></thead>
+  <div class="panel-head"><h2 class="panel-title">1 · Router ID</h2><span class="muted small">dipakai OSPF dan BGP</span></div>
+  <form class="form inline-form panel-body" method="post" action="/routing"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="part" value="general">
+    <label class="grow">Router ID <small class="muted">alamat IPv4 unik di jaringan routing; kosong = {{$d.RouterID}}</small><input name="router_id" value="{{$rt.RouterID}}" placeholder="{{$d.RouterID}}"></label>
+    <button>Simpan</button>
+  </form>
+</section>
+
+<section class="panel" id="ospf">
+  <div class="panel-head"><h2 class="panel-title">2 · OSPF</h2>{{if $rt.OSPF.Enabled}}<span class="pill ok">aktif</span>{{else}}<span class="tag">mati</span>{{end}}</div>
+  <p class="panel-note muted">Untuk bertukar route dengan router lain di jaringan sendiri (mis. VyOS, MikroTik). Centang interface yang menuju router tetangga; <i>passive</i> untuk interface LAN yang subnetnya cukup diumumkan tanpa mencari tetangga. Area dan cost harus cocok dengan sisi tetangga.</p>
+  <form class="form panel-body" method="post" action="/routing"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="part" value="ospf">
+    <div class="row"><label class="check"><input type="checkbox" name="ospf" {{if $rt.OSPF.Enabled}}checked{{end}}> Aktifkan OSPF</label></div>
+    <div class="table-wrap"><table><thead><tr><th>Interface</th><th>Ikut OSPF</th><th>Area</th><th>Cost</th><th>Passive</th></tr></thead>
     <tbody>{{range .Cfg.Interfaces}}{{$oi := index $oif .Name}}<tr>
-      <td><b>{{.Name}}</b> <code>{{.Device}}</code> <small class="muted">{{.Zone}}</small></td>
+      <td><b>{{.Name}}</b> <code>{{.Device}}</code> <small class="muted">zona {{.Zone}} · {{join .Addresses ", "}}</small></td>
       <td><input type="checkbox" name="ospf_{{.Name}}" aria-label="OSPF di {{.Name}}" {{if $oi.Interface}}checked{{end}}></td>
       <td><input name="area_{{.Name}}" value="{{$oi.Area}}" placeholder="0" size="9" aria-label="Area {{.Name}}"></td>
-      <td><input name="cost_{{.Name}}" type="number" min="1" max="65535" value="{{if $oi.Cost}}{{$oi.Cost}}{{end}}" aria-label="Cost {{.Name}}"></td>
+      <td><input name="cost_{{.Name}}" type="number" min="1" max="65535" value="{{if $oi.Cost}}{{$oi.Cost}}{{end}}" placeholder="10" aria-label="Cost {{.Name}}"></td>
       <td><input type="checkbox" name="passive_{{.Name}}" aria-label="Passive {{.Name}}" {{if $oi.Passive}}checked{{end}}></td></tr>{{end}}</tbody></table></div>
     <div class="row">
       {{$rd := $rt.OSPF.Redistribute}}
@@ -49,43 +37,70 @@
       <label class="check"><input type="checkbox" name="redistribute" value="static" {{if has $rd "static"}}checked{{end}}> Umumkan route statis</label>
       <label class="check"><input type="checkbox" name="default_originate" {{if $rt.OSPF.DefaultOriginate}}checked{{end}}> Umumkan route default (firewall jalan ke internet)</label>
     </div>
-    <h3>BGP</h3>
-    <div class="grid">
-      <label>AS lokal <small class="muted">kosong = BGP mati</small><input name="asn" inputmode="numeric" value="{{if $rt.BGP.ASN}}{{$rt.BGP.ASN}}{{end}}" placeholder="65001"></label>
-      <label class="wide">Network yang diumumkan <small class="muted">pisahkan koma; route-nya harus ada (terhubung/statis)</small><input name="networks" value="{{join $rt.BGP.Networks ", "}}" placeholder="203.0.113.0/24"></label>
-    </div>
-    <div class="row"><button>Simpan</button></div>
+    <div class="row"><button>Simpan OSPF</button></div>
   </form>
 </section>
 
-{{if $rt.BGP.ASN}}
-<section class="panel">
-  <div class="panel-head"><h2 class="panel-title">Neighbor BGP</h2></div>
+<section class="panel" id="bgp">
+  <div class="panel-head"><h2 class="panel-title">3 · BGP</h2>{{if $rt.BGP.ASN}}<span class="pill ok">AS {{$rt.BGP.ASN}}</span>{{else}}<span class="tag">mati</span>{{end}}</div>
+  <p class="panel-note muted">Untuk peering dengan ISP atau antar kantor. Hanya network yang didaftarkan di sini yang diumumkan; route dari satu neighbor tidak pernah diteruskan ke neighbor lain (bukan transit).</p>
+  <form class="form panel-body" method="post" action="/routing"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="part" value="bgp">
+    <div class="grid">
+      <label>AS lokal <small class="muted">kosong = BGP mati; privat 64512-65534</small><input name="asn" inputmode="numeric" value="{{if $rt.BGP.ASN}}{{$rt.BGP.ASN}}{{end}}" placeholder="65001"></label>
+      <label class="wide">Network yang diumumkan <small class="muted">pisahkan koma; route-nya harus ada (terhubung/statis)</small><input name="networks" value="{{join $rt.BGP.Networks ", "}}" placeholder="203.0.113.0/24"></label>
+    </div>
+    <div class="row"><button>Simpan BGP</button></div>
+  </form>
+</section>
+
+<section class="panel" id="neighbors">
+  <div class="panel-head"><h2 class="panel-title">4 · Neighbor BGP</h2></div>
+  {{if not $rt.BGP.ASN}}<p class="panel-note muted">Isi dan simpan <b>AS lokal</b> di langkah 3 dulu; neighbor baru dipakai setelah BGP aktif.</p>{{end}}
   <div class="table-wrap flush"><table><thead><tr><th>Alamat</th><th>AS</th><th>Keterangan</th><th>Opsi</th><th></th></tr></thead>
   <tbody>{{range $rt.BGP.Neighbors}}<tr class="{{if .Disabled}}off{{end}}"><td><code>{{.Address}}</code></td><td>{{.RemoteAS}}</td><td>{{.Description}}</td>
     <td class="small">{{if index $d.Passwords .Address}}<span class="tag">MD5</span> {{end}}{{if gt .Multihop 1}}<span class="tag">multihop {{.Multihop}}</span> {{end}}{{if .DefaultOriginate}}<span class="tag">kirim default</span> {{end}}<span class="muted">maks {{or .MaxPrefixes 100000}} prefix</span></td>
     <td class="ops">
+      <a class="btn ghost ico" href="/routing?neighbor={{.Address}}#neighbors" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a>
       <form method="post" action="/routing/neighbors/{{.Address}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost ico" title="{{if .Disabled}}Aktifkan{{else}}Matikan{{end}}" aria-label="{{if .Disabled}}Aktifkan{{else}}Matikan{{end}}"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#{{if .Disabled}}play{{else}}pause{{end}}"/></svg></button></form>
       <form method="post" action="/routing/neighbors/{{.Address}}/delete" data-confirm="Hapus neighbor {{.Address}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form>
     </td></tr>
   {{else}}<tr><td colspan="5" class="muted">Belum ada neighbor.</td></tr>{{end}}</tbody></table></div>
-  <form class="form panel-body" method="post" action="/routing/neighbors"><input type="hidden" name="csrf" value="{{$csrf}}">
-    <h3>Tambah / ubah neighbor</h3>
+  {{$n := $d.Neighbor}}
+  <form class="form panel-foot" method="post" action="/routing/neighbors"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <h3>{{if $n.Address}}Ubah neighbor {{$n.Address}}{{else}}Tambah neighbor{{end}}</h3>
     <div class="grid">
-      <label>Alamat<input name="address" required placeholder="203.0.113.1"></label>
-      <label>AS neighbor<input name="remote_as" required inputmode="numeric" placeholder="64500"></label>
-      <label>Keterangan<input name="description" placeholder="ISP utama"></label>
+      <label>Alamat <small class="muted">IP router seberang</small><input name="address" required value="{{$n.Address}}" placeholder="203.0.113.1" {{if $n.Address}}readonly{{end}}></label>
+      <label>AS neighbor<input name="remote_as" required inputmode="numeric" value="{{if $n.RemoteAS}}{{$n.RemoteAS}}{{end}}" placeholder="64500"></label>
+      <label>Keterangan<input name="description" value="{{$n.Description}}" placeholder="ISP utama"></label>
       <label>Password MD5 <small class="muted">opsional; kosongkan untuk tetap</small><input name="password" type="password" autocomplete="new-password"></label>
-      <label>Multihop <small class="muted">eBGP lewat beberapa hop</small><input name="multihop" type="number" min="2" max="255"></label>
-      <label>Maks prefix diterima<input name="max_prefixes" type="number" min="1" placeholder="100000"></label>
+      <label>Multihop <small class="muted">eBGP lewat beberapa hop</small><input name="multihop" type="number" min="2" max="255" value="{{if $n.Multihop}}{{$n.Multihop}}{{end}}"></label>
+      <label>Maks prefix diterima<input name="max_prefixes" type="number" min="1" value="{{if $n.MaxPrefixes}}{{$n.MaxPrefixes}}{{end}}" placeholder="100000"></label>
     </div>
     <div class="row">
-      <label class="check"><input type="checkbox" name="default_originate"> Kirim route default ke neighbor ini</label>
-      <label class="check"><input type="checkbox" name="no_password"> Hapus password MD5</label>
+      <label class="check"><input type="checkbox" name="default_originate" {{if $n.DefaultOriginate}}checked{{end}}> Kirim route default ke neighbor ini</label>
+      {{if $n.Address}}<label class="check"><input type="checkbox" name="no_password"> Hapus password MD5</label>
+      <label class="check"><input type="checkbox" name="disabled" {{if $n.Disabled}}checked{{end}}> Nonaktif</label>{{end}}
     </div>
-    <div class="row"><button>Simpan neighbor</button></div>
+    <div class="row"><button>{{if $n.Address}}Simpan neighbor{{else}}Tambah neighbor{{end}}</button>{{if $n.Address}}<a class="btn ghost" href="/routing#neighbors">Batal</a>{{end}}</div>
   </form>
 </section>
-{{end}}
+
+<div class="split even" id="status">
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Status · neighbor OSPF</h2></div>
+  <div class="table-wrap flush"><table><thead><tr><th>Router ID</th><th>Alamat</th><th>Interface</th><th>Status</th><th class="num">Naik</th></tr></thead>
+  <tbody>{{range $d.OSPF}}<tr><td><code>{{.ID}}</code></td><td><code>{{.Address}}</code></td><td>{{.Interface}}</td>
+    <td>{{if hasPrefix .State "Full"}}<span class="pill ok">{{.State}}</span>{{else}}<span class="pill warn">{{.State}}</span>{{end}}</td><td class="num">{{dur .Up}}</td></tr>
+  {{else}}<tr><td colspan="5" class="muted">{{if $d.Live}}Belum ada neighbor. Cek area, interface dan rule di sisi tetangga.{{else}}OSPF belum berjalan: aktifkan, simpan, lalu Terapkan.{{end}}</td></tr>{{end}}</tbody></table></div>
+</section>
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Status · sesi BGP</h2></div>
+  <div class="table-wrap flush"><table><thead><tr><th>Neighbor</th><th>AS</th><th>Status</th><th class="num">Prefix masuk</th><th class="num">Keluar</th><th>Sejak</th></tr></thead>
+  <tbody>{{range $d.BGP}}<tr><td><code>{{.Address}}</code>{{with .Desc}} <small class="muted">{{.}}</small>{{end}}</td><td>{{.RemoteAS}}</td>
+    <td>{{if eq .State "Established"}}<span class="pill ok">Established</span>{{else}}<span class="pill bad">{{.State}}</span>{{end}}</td>
+    <td class="num">{{.Received}}</td><td class="num">{{.Sent}}</td><td>{{.Uptime}}</td></tr>
+  {{else}}<tr><td colspan="6" class="muted">{{if $d.Live}}Belum ada sesi.{{else}}BGP belum berjalan: isi AS lokal dan neighbor, simpan, lalu Terapkan.{{end}}</td></tr>{{end}}</tbody></table></div>
+</section>
+</div>
 <p class="muted small">Dari console: <code>vtysh -c "show ip route"</code>, <code>vtysh -c "show bgp summary"</code>, <code>vtysh -c "show ip ospf neighbor"</code>.</p>
 {{end}}

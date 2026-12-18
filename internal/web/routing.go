@@ -99,14 +99,30 @@ func (s *Server) routingPage(w http.ResponseWriter, r *http.Request) {
 		ospfIf[oi.Interface] = oi
 	}
 	data["OSPFIf"] = ospfIf
+	nb := config.BGPNeighbor{}
+	if i := slices.IndexFunc(c.Routing.BGP.Neighbors, func(x config.BGPNeighbor) bool { return x.Address == r.URL.Query().Get("neighbor") }); i >= 0 {
+		nb = c.Routing.BGP.Neighbors[i]
+	}
+	data["Neighbor"] = nb
 	s.render(w, r, "routing", c, data)
 }
 
+// routingSettings saves one step of the page ("part": general, ospf or
+// bgp); without a part every field is taken from the form.
 func (s *Server) routingSettings(w http.ResponseWriter, r *http.Request) {
 	f := r.PostFormValue
+	part := f("part")
 	s.mutate(w, r, "/routing", func(c *config.Config) error {
 		rt := &c.Routing
-		rt.RouterID = strings.TrimSpace(f("router_id"))
+		if part == "" || part == "general" {
+			rt.RouterID = strings.TrimSpace(f("router_id"))
+		}
+		switch part {
+		case "general":
+			return nil
+		case "bgp":
+			return routingBGP(rt, f)
+		}
 		o := &rt.OSPF
 		o.Enabled, o.DefaultOriginate = checked(r, "ospf"), checked(r, "default_originate")
 		o.Redistribute = formZones(r, "redistribute")
@@ -122,18 +138,25 @@ func (s *Server) routingSettings(w http.ResponseWriter, r *http.Request) {
 			o.Interfaces = append(o.Interfaces, config.OSPFInterface{Interface: i.Name, Area: strings.TrimSpace(f("area_" + i.Name)),
 				Cost: cost, Passive: checked(r, "passive_"+i.Name)})
 		}
-		asn := strings.TrimSpace(f("asn"))
-		rt.BGP.ASN = 0
-		if asn != "" {
-			n, err := strconv.ParseUint(asn, 10, 32)
-			if err != nil {
-				return fmt.Errorf("ASN %q bukan angka", asn)
-			}
-			rt.BGP.ASN = uint32(n)
+		if part == "ospf" {
+			return nil
 		}
-		rt.BGP.Networks = fields(f("networks"))
-		return nil
+		return routingBGP(rt, f)
 	})
+}
+
+// routingBGP takes the local AS and the announced networks from the form.
+func routingBGP(rt *config.Routing, f func(string) string) error {
+	rt.BGP.ASN = 0
+	if asn := strings.TrimSpace(f("asn")); asn != "" {
+		n, err := strconv.ParseUint(asn, 10, 32)
+		if err != nil {
+			return fmt.Errorf("ASN %q bukan angka", asn)
+		}
+		rt.BGP.ASN = uint32(n)
+	}
+	rt.BGP.Networks = fields(f("networks"))
+	return nil
 }
 
 func (s *Server) bgpNeighborSave(w http.ResponseWriter, r *http.Request) {

@@ -76,3 +76,43 @@ func TestRoutingPanel(t *testing.T) {
 		t.Error("password of a deleted neighbor kept")
 	}
 }
+
+// Each step of the routing page saves only its own fields; a neighbor can
+// be edited without retyping it and stays disabled when saved again.
+func TestRoutingSteps(t *testing.T) {
+	ts, cl, a := newTestServer(t)
+	page := body(t)(cl.PostForm(ts.URL+"/login", url.Values{"password": {"correct-horse-battery"}}))
+	csrf := csrfRe.FindStringSubmatch(page)[1]
+	c, _ := config.Load(a.CandidatePath())
+	in := c.Interfaces[0].Name
+	post := func(path string, v url.Values) string {
+		v.Set("csrf", csrf)
+		return body(t)(cl.PostForm(ts.URL+path, v))
+	}
+	page = body(t)(cl.Get(ts.URL + "/routing"))
+	for _, want := range []string{"4 · Neighbor BGP", "Isi dan simpan <b>AS lokal</b>", "OSPF belum berjalan"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("empty page lacks %q", want)
+		}
+	}
+	post("/routing", url.Values{"part": {"bgp"}, "asn": {"65001"}, "networks": {"10.10.1.0/24"}})
+	post("/routing", url.Values{"part": {"ospf"}, "ospf": {"on"}, "ospf_" + in: {"on"}})
+	post("/routing", url.Values{"part": {"general"}, "router_id": {"10.255.0.2"}})
+	c, _ = config.Load(a.CandidatePath())
+	if rt := c.Routing; rt.BGP.ASN != 65001 || len(rt.BGP.Networks) != 1 || !rt.OSPF.Enabled || len(rt.OSPF.Interfaces) != 1 || rt.RouterID != "10.255.0.2" {
+		t.Fatalf("one step overwrote another: %+v", rt)
+	}
+	post("/routing/neighbors", url.Values{"address": {"10.255.0.1"}, "remote_as": {"65002"}, "description": {"VyOS"}, "max_prefixes": {"500"}})
+	post("/routing/neighbors/10.255.0.1/toggle", url.Values{})
+	page = body(t)(cl.Get(ts.URL + "/routing?neighbor=10.255.0.1"))
+	for _, want := range []string{"Ubah neighbor 10.255.0.1", `value="VyOS"`, `value="500"`, `name="disabled" checked`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("edit form lacks %q", want)
+		}
+	}
+	post("/routing/neighbors", url.Values{"address": {"10.255.0.1"}, "remote_as": {"65003"}, "description": {"VyOS"}, "disabled": {"on"}})
+	c, _ = config.Load(a.CandidatePath())
+	if n := c.Routing.BGP.Neighbors; len(n) != 1 || n[0].RemoteAS != 65003 || !n[0].Disabled {
+		t.Errorf("neighbors = %+v", n)
+	}
+}
