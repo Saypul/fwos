@@ -89,10 +89,17 @@ func balanced(c *config.Config) []int {
 
 // balanceByHost spreads internal addresses over the gateways by weight
 // (sticky "host"): a hash of the source address picks the gateway's table.
-// Only the packet mark is set; pbr_pin records the gateway actually used,
-// which is another one while the picked gateway is down.
+// Backup gateways are left out: their traffic comes from the default
+// route once no other gateway is up. Only the packet mark is set; pbr_pin
+// records the gateway actually used, which is another one while the
+// picked gateway is down.
 func balanceByHost(c *config.Config) string {
-	gws := balanced(c)
+	var gws []int
+	for _, i := range balanced(c) {
+		if !c.WAN.Gateways[i].Backup {
+			gws = append(gws, i)
+		}
+	}
 	if c.WAN.Mode != "balance" || c.WAN.Sticky != "host" || len(gws) < 2 {
 		return ""
 	}

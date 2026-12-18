@@ -36,6 +36,7 @@ type GatewayState struct {
 	Monitor   string        `json:"monitor"`
 	Priority  int           `json:"priority"`
 	Weight    int           `json:"weight"`
+	Backup    bool          `json:"backup,omitempty"`
 	Disabled  bool          `json:"disabled,omitempty"`
 	Up        bool          `json:"up"`
 	Checked   bool          `json:"checked"` // at least one probe done
@@ -171,7 +172,7 @@ func (m *Monitor) Round(ctx context.Context) {
 			st = &GatewayState{Name: g.Name, Since: now}
 			m.gws[g.Name] = st
 		}
-		st.Interface, st.Via, st.Monitor, st.Priority, st.Weight, st.Disabled = g.Interface, g.Via, g.Monitor, g.Priority, g.Weight, g.Disabled
+		st.Interface, st.Via, st.Monitor, st.Priority, st.Weight, st.Backup, st.Disabled = g.Interface, g.Via, g.Monitor, g.Priority, g.Weight, g.Backup, g.Disabled
 		if iface := c.Iface(g.Interface); iface != nil {
 			st.Dev = iface.Device()
 		}
@@ -232,8 +233,20 @@ func (m *Monitor) Round(ctx context.Context) {
 		}
 	}
 	sort.SliceStable(healthy, func(i, j int) bool { return healthy[i].Priority < healthy[j].Priority })
-	if w.Mode != "balance" && len(healthy) > 1 {
+	switch {
+	case w.Mode != "balance" && len(healthy) > 1:
 		healthy = healthy[:1]
+	case w.Mode == "balance":
+		// Backup gateways only while no other gateway is up.
+		var main []GatewayState
+		for _, g := range healthy {
+			if !g.Backup {
+				main = append(main, g)
+			}
+		}
+		if len(main) > 0 {
+			healthy = main
+		}
 	}
 	active := map[string]bool{}
 	var args []string

@@ -276,6 +276,23 @@ wan:
     - { name: isp2, interface: wan2, via: 100.64.0.1, monitor: 8.8.8.8, weight: 1 }  # 25%
 ```
 
+`weight` adalah rasio antar gateway: bobot 1 dan 2 = 1:2 (33%/67%), 2 dan 3 = 2:3 (40%/60%); panel menampilkan persentasenya. Yang dibagi adalah koneksi, bukan bandwidth, jadi pembagian bandwidth nyata hanya mendekati rasio.
+
+Gateway dengan `backup: true` tidak ikut dibagi di mode `balance`; ia baru dipakai bila semua gateway non-cadangan down (beberapa cadangan dibagi sesuai bobotnya), lalu ditinggalkan lagi begitu salah satu gateway utama up:
+
+```yaml
+wan:
+  mode: balance
+  gateways:
+    - { name: isp1, interface: wan1, via: 45.0.0.1, monitor: 1.1.1.1, weight: 2 }
+    - { name: isp2, interface: wan2, via: 100.64.0.1, monitor: 8.8.8.8, weight: 3 }
+    - { name: lte, interface: wan3, via: 192.168.8.1, monitor: 9.9.9.9, backup: true }
+```
+
+Di mode `failover` urutannya ditentukan `priority` (kecil dipakai dulu); `backup` tidak berpengaruh.
+
+Satu link saja juga bisa dipantau: halaman Multi-WAN menampilkan route default statis yang belum dipantau dengan tombol **Pantau**, yang menjadikannya gateway `utama` (monitor 1.1.1.1) agar putusnya terdeteksi dan dinotifikasi.
+
 Di kedua mode, koneksi dicatat ke gateway yang dipakai paket pertamanya (ct mark) dan tetap di sana sampai selesai, walau route default berubah: misalnya koneksi yang dibuka lewat ISP cadangan saat ISP utama down tidak diputus ketika ISP utama kembali. Koneksi lewat gateway yang down tetap berakhir (alamat NAT-nya milik link itu); perangkat yang hash-nya jatuh ke gateway down sementara memakai gateway lain. Kolom **Koneksi** di panel menghitung koneksi per gateway sejak aturan terakhir diterapkan.
 
 Monitor berjalan di dalam `fwos-web`. Route cadangan per gateway (metric 100+prioritas) dipasang networkd, jadi bila monitor berhenti internet tetap jalan lewat urutan prioritas. Gateway pertama yang ditambahkan dari panel otomatis mengambil alih route default statis yang ada. Status di panel atau `fwctl wan`. Untuk internet keluar lewat beberapa link biasanya juga perlu source NAT masquerade ke zona link-link itu.

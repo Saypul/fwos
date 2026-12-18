@@ -115,10 +115,18 @@ func (s *Server) wanPage(w http.ResponseWriter, r *http.Request) {
 	if run == nil {
 		run = c
 	}
-	var def []config.Route
+	// Static IPv4 default routes are links the monitor does not watch yet.
+	type defRoute struct{ Via, Interface string }
+	var def []defRoute
 	for _, rt := range c.Routes {
 		if p, err := config.ParsePrefix(rt.To); err == nil && p.Bits() == 0 && p.Addr().Is4() {
-			def = append(def, rt)
+			d := defRoute{Via: rt.Via}
+			if via, err := netip.ParseAddr(rt.Via); err == nil {
+				if i := c.InterfaceFor(via); i != nil {
+					d.Interface = i.Name
+				}
+			}
+			def = append(def, d)
 		}
 	}
 	edit := config.Gateway{Weight: 1}
@@ -147,7 +155,9 @@ func wanLoad(c *config.Config, cnt map[string]counter) map[string]gwLoad {
 	weights, conns := 0, uint64(0)
 	for _, g := range c.WAN.Gateways {
 		if !g.Disabled {
-			weights += g.Weight
+			if !g.Backup {
+				weights += g.Weight
+			}
 			conns += cnt["wan-"+g.Name].Packets
 		}
 	}
@@ -156,7 +166,7 @@ func wanLoad(c *config.Config, cnt map[string]counter) map[string]gwLoad {
 			continue
 		}
 		l := gwLoad{Conns: cnt["wan-"+g.Name].Packets}
-		if c.WAN.Mode == "balance" && weights > 0 {
+		if c.WAN.Mode == "balance" && weights > 0 && !g.Backup {
 			l.Share = (g.Weight*100 + weights/2) / weights
 		}
 		if conns > 0 {
@@ -196,7 +206,7 @@ func (s *Server) wanGatewaySave(w http.ResponseWriter, r *http.Request) {
 			return "", err
 		}
 		g := config.Gateway{Name: strings.TrimSpace(f("name")), Interface: f("interface"), Via: strings.TrimSpace(f("via")),
-			Monitor: strings.TrimSpace(f("monitor")), Priority: prio, Weight: weight, Disabled: checked(r, "disabled")}
+			Monitor: strings.TrimSpace(f("monitor")), Priority: prio, Weight: weight, Backup: checked(r, "backup"), Disabled: checked(r, "disabled")}
 		if g.Priority == 0 {
 			g.Priority = len(c.WAN.Gateways) + 1
 		}
@@ -243,6 +253,42 @@ func (s *Server) wanGatewaySave(w http.ResponseWriter, r *http.Request) {
 		}
 		c.WAN.Gateways = append(c.WAN.Gateways, g)
 		return msg, nil
+	})
+}
+
+// wanAdopt makes the static default route via the posted address the
+// first gateway ("utama"), so a single link is monitored too.
+func (s *Server) wanAdopt(w http.ResponseWriter, r *http.Request) {
+	via := r.PostFormValue("via")
+	s.mutateMsg(w, r, "/wan", func(c *config.Config) (string, error) {
+		addr, err := netip.ParseAddr(via)
+		if err != nil {
+			return "", fmt.Errorf("alamat gateway %q tidak valid", via)
+		}
+		iface := c.InterfaceFor(addr)
+		if iface == nil {
+			return "", fmt.Errorf("gateway %s tidak berada di subnet interface mana pun", via)
+		}
+		found := false
+		var keep []config.Route
+		for _, rt := range c.Routes {
+			if p, err := config.ParsePrefix(rt.To); err == nil && p.Bits() == 0 && p.Addr().Is4() && rt.Via == via {
+				found = true
+				continue
+			}
+			keep = append(keep, rt)
+		}
+		if !found {
+			return "", fmt.Errorf("route default via %s tidak ada", via)
+		}
+		name := "utama"
+		for i := 2; c.WAN.GatewayIndex(name) >= 0; i++ {
+			name = fmt.Sprintf("utama%d", i)
+		}
+		c.Routes = keep
+		c.WAN.Gateways = append(c.WAN.Gateways, config.Gateway{Name: name, Interface: iface.Name, Via: via, Monitor: "1.1.1.1",
+			Priority: len(c.WAN.Gateways) + 1, Weight: 1})
+		return "Route default via " + via + " sekarang dipantau sebagai gateway \"" + name + "\" (monitor 1.1.1.1; ubah bila perlu).", nil
 	})
 }
 

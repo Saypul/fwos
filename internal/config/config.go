@@ -610,7 +610,10 @@ type Gateway struct {
 	Monitor   string `yaml:"monitor"` // address pinged through this gateway
 	Priority  int    `yaml:"priority,omitempty"`
 	Weight    int    `yaml:"weight,omitempty"`
-	Disabled  bool   `yaml:"disabled,omitempty"`
+	// Backup gateways carry traffic in balance mode only while no other
+	// gateway is up; they are then balanced among themselves by weight.
+	Backup   bool `yaml:"backup,omitempty"`
+	Disabled bool `yaml:"disabled,omitempty"`
 }
 
 func (w WAN) Active() bool { return len(w.Gateways) > 0 }

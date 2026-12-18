@@ -62,14 +62,25 @@ func TestNATAndWANPanel(t *testing.T) {
 		t.Errorf("toggle/delete: %+v", c.NAT)
 	}
 
-	// Multi-WAN: the first gateway turns the static default route into a gateway.
-	page = post("/wan/gateways/save", url.Values{"name": {"isp2"}, "interface": {"upstream"}, "via": {"10.255.0.3"}, "monitor": {"8.8.8.8"}})
+	// Multi-WAN: a single static default route is listed and can be
+	// monitored on its own.
+	page = body(t)(cl.Get(ts.URL + "/wan"))
+	if !strings.Contains(page, "tidak dipantau") || !strings.Contains(page, `name="via" value="10.255.0.1"`) {
+		t.Fatalf("default route not listed on /wan")
+	}
+	page = post("/wan/adopt", url.Values{"via": {"10.255.0.1"}})
+	if c := cand(); len(c.WAN.Gateways) != 1 || c.WAN.Gateways[0].Name != "utama" || c.WAN.Gateways[0].Via != "10.255.0.1" || !strings.Contains(page, "dipantau sebagai gateway") {
+		t.Fatalf("adopt: %+v", c.WAN.Gateways)
+	}
+	post("/wan/gateways/utama/delete", url.Values{})
+	// The first gateway turns the static default route into a gateway.
+	page = post("/wan/gateways/save", url.Values{"name": {"isp2"}, "interface": {"upstream"}, "via": {"10.255.0.3"}, "monitor": {"8.8.8.8"}, "backup": {"on"}})
 	if strings.Contains(page, "flash err") {
 		t.Fatalf("gateway: %s", page)
 	}
 	c := cand()
 	if len(c.WAN.Gateways) != 2 || c.WAN.Gateways[0].Name != "utama" || c.WAN.Gateways[0].Via != "10.255.0.1" ||
-		c.WAN.Gateways[0].Monitor != "1.1.1.1" || c.WAN.Gateways[1].Priority != 2 {
+		c.WAN.Gateways[0].Monitor != "1.1.1.1" || c.WAN.Gateways[1].Priority != 2 || !c.WAN.Gateways[1].Backup {
 		t.Fatalf("gateways = %+v", c.WAN.Gateways)
 	}
 	for _, r := range c.Routes {
@@ -88,7 +99,7 @@ func TestNATAndWANPanel(t *testing.T) {
 		t.Errorf("settings = %+v", w)
 	}
 	page = body(t)(cl.Get(ts.URL + "/wan"))
-	for _, want := range []string{"utama", "isp2", "belum dicek", `href="/wan" class="on"`, `<option value="host" selected>`} {
+	for _, want := range []string{"utama", "isp2", "belum dicek", `href="/wan" class="on"`, `<option value="host" selected>`, `<span class="tag">cadangan</span>`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("wan page lacks %q", want)
 		}

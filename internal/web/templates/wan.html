@@ -3,13 +3,13 @@
 <div class="page-head">
   <div>
     <h1>Multi-WAN</h1>
-    <p class="muted">Beberapa koneksi internet. Tiap gateway dipantau dengan ping ke alamat <i>monitor</i>-nya lewat link itu sendiri. Mode <b>failover</b> memakai gateway sehat dengan prioritas terkecil; mode <b>balance</b> membagi beban ke semua gateway sehat sesuai bobot, per koneksi atau per perangkat. Koneksi yang sudah berjalan tetap di link-nya walau route berubah.</p>
+    <p class="muted">Beberapa koneksi internet. Tiap gateway dipantau dengan ping ke alamat <i>monitor</i>-nya lewat link itu sendiri. Mode <b>failover</b> memakai gateway sehat dengan prioritas terkecil; mode <b>balance</b> membagi beban ke semua gateway sehat sesuai rasio bobot (mis. bobot 2 dan 3 = 2:3), per koneksi atau per perangkat; gateway bertanda <i>cadangan</i> baru dipakai bila semua gateway lain down. Koneksi yang sudah berjalan tetap di link-nya walau route berubah.</p>
   </div>
   {{if $d.RunActive}}{{if $st.Route}}<span class="state ok"><span class="dot"></span>Internet lewat {{$st.Route}}</span>{{else if $st.Gateways}}<span class="state warn"><span class="dot"></span>Tidak ada gateway sehat</span>{{else}}<span class="state warn"><span class="dot"></span>Monitor belum berjalan</span>{{end}}{{end}}
 </div>
 
 {{if not .Cfg.WAN.Active}}
-<p class="flash warn">Multi-WAN belum dipakai: internet memakai route default biasa{{range $d.DefaultRoutes}} via <code>{{.Via}}</code>{{end}}. Tambahkan gateway di bawah; route default yang ada otomatis dijadikan gateway pertama.</p>
+<p class="flash warn">{{if $d.DefaultRoutes}}Link internet saat ini belum dipantau: putus tidak terdeteksi dan tidak ada notifikasi. Klik <b>Pantau</b> pada baris route default di bawah, atau tambahkan gateway kedua (route default otomatis ikut dijadikan gateway).{{else}}Belum ada route default IPv4. Tambahkan gateway di bawah, atau route default di <a href="/network">Interface &amp; routing</a>.{{end}}</p>
 {{end}}
 
 <section class="panel">
@@ -19,7 +19,7 @@
   <tbody>
   {{range .Cfg.WAN.Gateways}}{{$g := .}}{{$live := gwState $st .Name}}{{$ld := index $d.Load .Name}}
   <tr class="{{if .Disabled}}off{{end}}">
-    <td><b>{{.Name}}</b>{{if $live.Active}} <span class="pill ok">aktif</span>{{end}}</td>
+    <td><b>{{.Name}}</b>{{if and .Backup (eq $.Cfg.WAN.Mode "balance")}} <span class="tag">cadangan</span>{{end}}{{if $live.Active}} <span class="pill ok">aktif</span>{{end}}</td>
     <td>{{.Interface}}{{with $live.Dev}} <code>{{.}}</code>{{end}}</td><td><code>{{.Via}}</code></td><td><code>{{.Monitor}}</code></td>
     <td class="num">{{.Priority}}</td><td class="num">{{.Weight}}{{if $ld.Share}} <small class="muted">{{$ld.Share}}%</small>{{end}}</td>
     <td>{{if .Disabled}}<span class="tag">nonaktif</span>{{else if not $live.Checked}}<span class="tag">belum dicek</span>{{else if $live.Up}}<span class="pill ok">up</span>{{else}}<span class="pill bad" title="{{$live.LastError}}">down</span>{{end}}
@@ -32,7 +32,14 @@
       <form method="post" action="/wan/gateways/{{.Name}}/delete" data-confirm="Hapus gateway {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form>
     </td>
   </tr>
-  {{else}}<tr><td colspan="11" class="muted">Belum ada gateway.</td></tr>{{end}}
+  {{else}}{{range $d.DefaultRoutes}}
+  <tr>
+    <td><b>route default</b> <span class="tag">statis</span></td>
+    <td>{{or .Interface "-"}}</td><td><code>{{.Via}}</code></td><td class="muted">-</td>
+    <td class="num">-</td><td class="num">-</td><td><span class="tag">tidak dipantau</span></td><td class="num">-</td><td class="num">-</td><td class="num">-</td>
+    <td class="ops"><form method="post" action="/wan/adopt"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="via" value="{{.Via}}"><button class="ghost" {{if not .Interface}}disabled title="Gateway di luar subnet interface"{{end}}>Pantau</button></form></td>
+  </tr>
+  {{else}}<tr><td colspan="11" class="muted">Belum ada gateway.</td></tr>{{end}}{{end}}
   </tbody></table></div>
 </section>
 
@@ -49,9 +56,12 @@
     <label>IP gateway <small class="muted">router ISP di subnet interface itu</small><input name="via" required value="{{$e.Via}}" placeholder="100.64.0.1"></label>
     <label>Monitor <small class="muted">IP yang di-ping lewat gateway ini; beda per gateway</small><input name="monitor" required value="{{$e.Monitor}}" placeholder="8.8.8.8"></label>
     <label>Prioritas <small class="muted">failover: kecil dipakai dulu</small><input name="priority" type="number" min="1" max="100" value="{{if $e.Priority}}{{$e.Priority}}{{end}}"></label>
-    <label>Bobot <small class="muted">balance</small><input name="weight" type="number" min="1" max="100" value="{{or $e.Weight 1}}"></label>
+    <label>Bobot <small class="muted">balance: rasio antar gateway, mis. 2 dan 3 = 2:3</small><input name="weight" type="number" min="1" max="100" value="{{or $e.Weight 1}}"></label>
   </div>
-  <div class="row"><label class="check"><input type="checkbox" name="disabled" {{if $e.Disabled}}checked{{end}}> Nonaktif</label></div>
+  <div class="row">
+    <label class="check"><input type="checkbox" name="backup" {{if $e.Backup}}checked{{end}}> Cadangan <small class="muted">mode balance: hanya dipakai bila semua gateway non-cadangan down</small></label>
+    <label class="check"><input type="checkbox" name="disabled" {{if $e.Disabled}}checked{{end}}> Nonaktif</label>
+  </div>
   <div class="row"><button>Simpan</button>{{if $e.Name}}<a class="btn ghost" href="/wan">Batal</a>{{end}}</div>
 </form>
 </details>

@@ -126,3 +126,42 @@ func TestChecksum(t *testing.T) {
 		t.Errorf("checksum = %#x", got)
 	}
 }
+
+func TestBalanceBackup(t *testing.T) {
+	c := testConfig("balance")
+	c.Interfaces = append(c.Interfaces, config.Interface{Name: "lte", Dev: "ens21", Zone: "wan", Addresses: []string{"192.168.8.2/24"}})
+	c.WAN.Gateways[0].Weight, c.WAN.Gateways[1].Weight = 2, 3
+	c.WAN.Gateways = append(c.WAN.Gateways, config.Gateway{Name: "lte", Interface: "lte", Via: "192.168.8.1", Monitor: "9.9.9.9", Priority: 3, Weight: 1, Backup: true})
+	down := map[string]bool{}
+	m, cmds := newTest(t, c, down)
+	ctx := context.Background()
+	m.Round(ctx)
+	want := "ip route replace default metric 10 nexthop via 45.0.0.1 dev ens18 weight 2 nexthop via 100.64.0.1 dev ens20 weight 3"
+	if got := last(cmds); got != want {
+		t.Fatalf("both up:\n got %s\nwant %s", got, want)
+	}
+	down["ens18"] = true
+	for range 3 {
+		m.Round(ctx)
+	}
+	if got := last(cmds); got != "ip route replace default via 100.64.0.1 dev ens20 metric 10" {
+		t.Fatalf("isp1 down: %s", got)
+	}
+	down["ens20"] = true
+	for range 3 {
+		m.Round(ctx)
+	}
+	if got := last(cmds); got != "ip route replace default via 192.168.8.1 dev ens21 metric 10" {
+		t.Fatalf("both down, backup: %s", got)
+	}
+	if st := m.Status(); st.Route != "lte" {
+		t.Errorf("route = %q", st.Route)
+	}
+	down["ens18"] = false
+	for range 2 {
+		m.Round(ctx)
+	}
+	if got := last(cmds); got != "ip route replace default via 45.0.0.1 dev ens18 metric 10" {
+		t.Fatalf("isp1 back: %s", got)
+	}
+}
