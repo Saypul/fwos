@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- Source of splash.png (640x480, BIOS menu and GRUB background).
+     Render at 640x480, e.g. with Playwright:
+     page.setViewportSize({width:640,height:480}); page.screenshot({path:"splash.png"})
+     The middle is left empty for the boot menu. -->
+<html><head><meta charset="utf-8"><style>
+html, body { margin: 0; width: 640px; height: 480px; overflow: hidden; }
+body { position: relative; background-color: #0b0b0c; color: #f4f4f5;
+  font-family: "Helvetica Neue", Helvetica, Arial, "Nimbus Sans", "Liberation Sans", sans-serif;
+  background-image: linear-gradient(rgb(255 255 255 / .05) 1px, transparent 1px), linear-gradient(90deg, rgb(255 255 255 / .05) 1px, transparent 1px);
+  background-size: 32px 32px; }
+.head { position: absolute; left: 40px; top: 34px; display: flex; align-items: center; gap: 16px; }
+.mark { width: 44px; height: 44px; }
+.name { margin: 0; font-size: 42px; font-weight: 700; letter-spacing: -.045em; line-height: 1; }
+.name span { font-size: .55em; letter-spacing: .08em; color: #ff4f00; margin-left: .18em; }
+.tag { position: absolute; left: 100px; top: 88px; margin: 0; padding-top: 8px; border-top: 2px solid #ff4f00;
+  font-size: 11px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: rgb(255 255 255 / .78); }
+.foot { position: absolute; left: 40px; right: 40px; bottom: 22px; display: flex; justify-content: space-between;
+  font-size: 11px; color: #9a9ba1; border-top: 1px solid rgb(255 255 255 / .14); padding-top: 10px; }
+.bezel { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: #ff4f00; }
+</style></head><body>
+<div class="head">
+  <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 4 5.5v6.2c0 4.9 3.3 8.6 8 9.8 4.7-1.2 8-4.9 8-9.8V5.5Z" fill="#ff4f00"/><path d="M9.6 7.6v8.6h3.3a2.3 2.3 0 0 0 0-4.6H9.6m0 0h2.8a2 2 0 0 0 0-4H9.6" fill="none" stroke="#0b0b0c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <p class="name">Bentara<span>OS</span></p>
+</div>
+<p class="tag">Next-Generation Firewall</p>
+<div class="foot"><span>Installer berbasis Debian 13</span></div>
+<div class="bezel"></div>
+</body></html>

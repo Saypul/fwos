@@ -120,14 +120,23 @@ fi
 # endings).
 sed -i 's/^timeout 0\(\r\?\)$/timeout 100\1/' "$WORK/isolinux.cfg"
 grep -q '^timeout 100' "$WORK/isolinux.cfg" || { echo "could not set the BIOS menu timeout"; exit 1; }
-# BIOS menu title and highlight colour; the splash (image/iso/splash.png,
-# 640x480) replaces Debian's for both the BIOS menu and GRUB.
+# BIOS menu in the panel's look: black and white, the selected entry
+# black on International Orange; Indonesian hints. The splash
+# (image/iso/splash.png, rendered from splash.html, 640x480) replaces
+# Debian's for both the BIOS menu and GRUB.
 # (Debian's title starts with a BEL character and may end in CR.)
 sed -i 's/^menu title.*Debian GNU\/Linux installer menu[^[:cntrl:]]*\([[:cntrl:]]\?\)$/menu title Bentara OS installer\1/' "$WORK/menu.cfg"
-sed -i 's/#76a1d0ff/#ff0b4fcf/g' "$WORK/stdmenu.cfg"
+sed -i -e 's/^menu color sel[[:space:]].*/menu color sel		* #ff0b0b0c #ffff4f00 none/' \
+	-e 's/^menu color hotsel[[:space:]].*/menu color hotsel	1;7;37;40 #ff0b0b0c #ffff4f00 none/' \
+	-e 's/^menu color tabmsg[[:space:]].*/menu color tabmsg	* #ff9a9ba1 #00000000 none/' \
+	-e 's/^menu tabmsg .*/menu tabmsg ENTER untuk mulai, TAB untuk mengubah opsi boot/' "$WORK/stdmenu.cfg"
+printf 'menu color unsel	* #ffd4d4d8 #00000000 none\nmenu color timeout_msg	* #ff9a9ba1 #00000000 none\nmenu color timeout	* #ffff4f00 #00000000 none\nmenu autoboot Mulai otomatis dalam # detik\n' >> "$WORK/stdmenu.cfg"
 grep -q '^menu title Bentara OS' "$WORK/menu.cfg" || { echo "could not set the BIOS menu title"; exit 1; }
-# UEFI: keep the stock font/theme preamble, replace the entries.
+grep -q '#ffff4f00' "$WORK/stdmenu.cfg" && grep -q '^menu tabmsg ENTER' "$WORK/stdmenu.cfg" || { echo "could not set the BIOS menu colours"; exit 1; }
+# UEFI: keep the stock font/theme preamble, replace the entries. GRUB's
+# menu has only 16 text colours: brown is its orange.
 sed '/^menuentry /,$d' "$WORK/grub.cfg" > "$WORK/grub-fwos.cfg"
+printf 'set color_normal=light-gray/black\nset color_highlight=black/brown\nset menu_color_normal=light-gray/black\nset menu_color_highlight=black/brown\n\n' >> "$WORK/grub-fwos.cfg"
 cat "$WORK/grub-menu.cfg" >> "$WORK/grub-fwos.cfg"
 for f in "$WORK/txt.cfg" "$WORK/grub-fwos.cfg"; do
 	if [ "$KIND" = offline ] && { grep -q '/linux \|kernel linux\|=initrd.gz' "$f" || grep -q 'install.amd/install.amd' "$f"; }; then
