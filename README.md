@@ -262,6 +262,12 @@ Menu **Jaringan → Multi-WAN** atau `wan:` di `config.yaml`. Setiap gateway (`i
 
 Monitor berjalan di dalam `fwos-web`. Route cadangan per gateway (metric 100+prioritas) dipasang networkd, jadi bila monitor berhenti internet tetap jalan lewat urutan prioritas. Gateway pertama yang ditambahkan dari panel otomatis mengambil alih route default statis yang ada. Status di panel atau `fwctl wan`. Untuk internet keluar lewat beberapa link biasanya juga perlu source NAT masquerade ke zona link-link itu.
 
+### Policy-based routing
+
+`wan.policies` (Jaringan → Multi-WAN → Kebijakan routing) mengirim koneksi tertentu lewat gateway tertentu, misalnya zona tamu lewat ISP2 atau VoIP (udp 5060) lewat ISP1. Kriteria: `from` (zona) dan/atau `src`, opsional `dst`, `proto`, `ports`; kebijakan pertama yang cocok yang dipakai. Bila gateway-nya down, trafik ikut route default (gateway lain); `strict: true` membuatnya tetap di gateway itu (putus daripada lewat jalur lain). Trafik antar jaringan internal tidak terpengaruh. Selain itu, koneksi yang **masuk** lewat sebuah gateway (port forward, akses panel lewat ISP cadangan) selalu dibalas lewat gateway yang sama.
+
+Cara kerjanya: mark koneksi di nftables (bit `0xff00`), `ip rule fwmark` ke tabel per gateway (200+n, dan 264+n untuk strict), dengan aturan `lookup main suppress_prefixlength 0` di depan agar route internal tetap dipakai; monitor Multi-WAN mencabut route tabel gateway yang down.
+
 ## High availability
 
 Menu **Jaringan → High availability** atau `ha:` di `config.yaml`, di kedua node:
@@ -580,6 +586,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] Policy-based routing (per zona/alamat/port, failover atau strict)
 - [x] SNMP v2c/v3 dengan trap
 - [x] Menu samping bisa dilipat dan dicari
 - [x] Update keamanan Debian dari panel (cek harian, otomatis, reboot)

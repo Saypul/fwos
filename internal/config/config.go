@@ -447,6 +447,29 @@ type WAN struct {
 	Interval  int       `yaml:"interval,omitempty"`   // seconds between probes
 	DownAfter int       `yaml:"down_after,omitempty"` // failed probes in a row before a gateway is down
 	Gateways  []Gateway `yaml:"gateways,omitempty"`
+	// Policies send matching connections out of a chosen gateway instead
+	// of the default route (policy-based routing); the first match wins.
+	Policies []WANPolicy `yaml:"policies,omitempty"`
+}
+
+// WANPolicy routes new connections from From/Src (to Dst, Proto/Ports)
+// through Gateway. While Gateway is down they follow the default route,
+// unless Strict keeps them on it.
+type WANPolicy struct {
+	Name     string   `yaml:"name"`
+	From     string   `yaml:"from,omitempty"` // zone
+	Src      []string `yaml:"src,omitempty"`
+	Dst      []string `yaml:"dst,omitempty"`
+	Proto    string   `yaml:"proto,omitempty"`
+	Ports    []string `yaml:"ports,omitempty"`
+	Gateway  string   `yaml:"gateway"`
+	Strict   bool     `yaml:"strict,omitempty"`
+	Disabled bool     `yaml:"disabled,omitempty"`
+}
+
+// GatewayIndex returns the position of the named gateway, or -1.
+func (w WAN) GatewayIndex(name string) int {
+	return slices.IndexFunc(w.Gateways, func(g Gateway) bool { return g.Name == name })
 }
 
 type Gateway struct {
@@ -939,6 +962,11 @@ func (c *Config) ApplyDefaults() {
 	}
 	if c.Management.WebPort == 0 {
 		c.Management.WebPort = 8443
+	}
+	for i := range c.WAN.Policies {
+		if c.WAN.Policies[i].Proto == "" {
+			c.WAN.Policies[i].Proto = "any"
+		}
 	}
 	for i := range c.Rules {
 		if c.Rules[i].Proto == "" {
@@ -1461,6 +1489,11 @@ func (c *Config) ZoneRefs(zone string) []string {
 	if slices.Contains(c.SNMP.Zones, zone) {
 		refs = append(refs, "snmp.zones")
 	}
+	for _, p := range c.WAN.Policies {
+		if p.From == zone {
+			refs = append(refs, "wan policy "+p.Name)
+		}
+	}
 	if slices.Contains(c.GeoIP.Zones, zone) {
 		refs = append(refs, "geoip.zones")
 	}
@@ -1518,6 +1551,11 @@ func (c *Config) RenameZone(old, new string) {
 	for i := range c.NAT.Source {
 		if c.NAT.Source[i].Out == old {
 			c.NAT.Source[i].Out = new
+		}
+	}
+	for i := range c.WAN.Policies {
+		if c.WAN.Policies[i].From == old {
+			c.WAN.Policies[i].From = new
 		}
 	}
 	for i := range c.NAT.Forwards {
@@ -1863,6 +1901,70 @@ func (c *Config) validateWAN(add func(string, ...any)) {
 			add("%s: weight must be 1..100", where)
 		}
 	}
+	if len(w.Gateways) > 60 {
+		add("wan.gateways: at most 60")
+	}
+	zones := map[string]bool{}
+	for _, z := range c.Zones() {
+		zones[z] = true
+	}
+	pnames := map[string]bool{}
+	for _, p := range w.Policies {
+		where := "wan policy " + p.Name
+		if !nameRe.MatchString(p.Name) || pnames[p.Name] {
+			add("%s: name invalid or duplicated", where)
+		}
+		pnames[p.Name] = true
+		if w.GatewayIndex(p.Gateway) < 0 {
+			add("%s: unknown gateway %q", where, p.Gateway)
+		}
+		if p.From == "" && len(p.Src) == 0 {
+			add("%s: set a source zone or addresses", where)
+		}
+		if p.From != "" && !zones[p.From] {
+			add("%s: unknown zone %q", where, p.From)
+		}
+		if g := w.GatewayIndex(p.Gateway); g >= 0 && p.From != "" {
+			if i := c.Iface(w.Gateways[g].Interface); i != nil && i.Zone == p.From {
+				add("%s: from is the gateway's own zone", where)
+			}
+		}
+		if _, err := c.ResolveAddrs(p.Src); err != nil {
+			add("%s: src: %v", where, err)
+		}
+		if _, err := c.ResolveAddrs(p.Dst); err != nil {
+			add("%s: dst: %v", where, err)
+		}
+		if !contains(Protos, p.Proto) {
+			add("%s: proto must be one of %v", where, Protos)
+		}
+		if len(p.Ports) > 0 && !(p.Proto == "tcp" || p.Proto == "udp" || p.Proto == "tcp_udp") {
+			add("%s: ports need proto tcp, udp or tcp_udp", where)
+		}
+		for _, port := range p.Ports {
+			if err := validPort(port); err != nil {
+				add("%s: port %q: %v", where, port, err)
+			}
+		}
+	}
+}
+
+// Routing tables and marks of policy-based routing: gateway i has table
+// PBRTable+i (dropped by the WAN monitor while the gateway is down) and
+// PBRStrictTable+i (always through it); connection marks use bits
+// 0x0000ff00, QoS keeps the top byte.
+const (
+	PBRTable       = 200
+	PBRStrictTable = 264
+	PBRMask        = 0x0000ff00
+)
+
+// PBRMark is the mark selecting gateway i's table (strict or not).
+func PBRMark(i int, strict bool) uint32 {
+	if strict {
+		return uint32(i+65) << 8
+	}
+	return uint32(i+1) << 8
 }
 
 var (

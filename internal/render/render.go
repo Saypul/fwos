@@ -186,6 +186,10 @@ func Nftables(c *config.Config) (string, error) {
 		w.rule(config.ChainForward, l)
 	}
 	qosChain, qosForward := qos(c, w)
+	pbrChains, err := pbr(c, w)
+	if err != nil {
+		return "", err
+	}
 	geoChain, geoForward := geoip(c, w)
 	for _, l := range geoForward {
 		w.rule(config.ChainForward, l)
@@ -235,6 +239,7 @@ func Nftables(c *config.Config) (string, error) {
 	b.WriteString(capNat)
 	b.WriteString(insNat)
 	b.WriteString(qosChain)
+	b.WriteString(pbrChains)
 
 	b.WriteString(`	chain input {
 		type filter hook input priority filter; policy drop;
@@ -420,13 +425,14 @@ func Networkd(c *config.Config) (map[string]string, error) {
 	// actually used with a lower metric.
 	gwRoutes := map[string]string{}
 	best := 0
-	for _, g := range c.WAN.Gateways {
+	for gi, g := range c.WAN.Gateways {
 		i := c.Iface(g.Interface)
 		if i == nil {
 			continue
 		}
 		dev := i.Device()
 		gwRoutes[dev] += fmt.Sprintf("\n[Route]\nDestination=%s/32\nGateway=%s\n", g.Monitor, g.Via)
+		gwRoutes[dev] += pbrNetworkd(c, gi)
 		if !g.Disabled {
 			gwRoutes[dev] += fmt.Sprintf("\n[Route]\nDestination=0.0.0.0/0\nGateway=%s\nMetric=%d\n", g.Via, WANMetricBase+g.Priority)
 			if dnsOwner == "" || g.Priority < best {

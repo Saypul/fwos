@@ -125,7 +125,12 @@ func (s *Server) wanPage(w http.ResponseWriter, r *http.Request) {
 	if i := slices.IndexFunc(c.WAN.Gateways, func(x config.Gateway) bool { return x.Name == r.URL.Query().Get("edit") }); i >= 0 {
 		edit = c.WAN.Gateways[i]
 	}
-	s.render(w, r, "wan", c, map[string]any{"State": s.wan.Status(), "RunActive": run.WAN.Active(), "DefaultRoutes": def, "Edit": edit})
+	pol := config.WANPolicy{}
+	if i := slices.IndexFunc(c.WAN.Policies, func(x config.WANPolicy) bool { return x.Name == r.URL.Query().Get("policy") }); i >= 0 {
+		pol = c.WAN.Policies[i]
+	}
+	s.render(w, r, "wan", c, map[string]any{"State": s.wan.Status(), "RunActive": run.WAN.Active(), "DefaultRoutes": def, "Edit": edit,
+		"Policy": pol, "Counters": ruleCounters(), "Protos": config.Protos})
 }
 
 func (s *Server) wanSettings(w http.ResponseWriter, r *http.Request) {
@@ -215,12 +220,63 @@ func (s *Server) wanGatewayOp(w http.ResponseWriter, r *http.Request) {
 		case "toggle":
 			c.WAN.Gateways[i].Disabled = !c.WAN.Gateways[i].Disabled
 		case "delete":
+			for _, p := range c.WAN.Policies {
+				if p.Gateway == name {
+					return fmt.Errorf("gateway %s masih dipakai kebijakan routing %s; ubah atau hapus kebijakannya dulu", name, p.Name)
+				}
+			}
 			g := c.WAN.Gateways[i]
 			c.WAN.Gateways = slices.Delete(c.WAN.Gateways, i, i+1)
 			// The last gateway gone: its link becomes the plain default route.
 			if len(c.WAN.Gateways) == 0 {
 				c.Routes = append(c.Routes, config.Route{To: "0.0.0.0/0", Via: g.Via})
 			}
+		default:
+			return fmt.Errorf("operasi %q tidak dikenal", op)
+		}
+		return nil
+	})
+}
+
+func (s *Server) wanPolicySave(w http.ResponseWriter, r *http.Request) {
+	f := r.PostFormValue
+	s.mutate(w, r, "/wan", func(c *config.Config) error {
+		p := config.WANPolicy{Name: strings.TrimSpace(f("name")), From: f("from"), Src: fields(f("src")), Dst: fields(f("dst")),
+			Proto: f("proto"), Ports: fields(f("ports")), Gateway: f("gateway"), Strict: checked(r, "strict"), Disabled: checked(r, "disabled")}
+		if orig := f("orig"); orig != "" {
+			i := slices.IndexFunc(c.WAN.Policies, func(x config.WANPolicy) bool { return x.Name == orig })
+			if i < 0 {
+				return fmt.Errorf("kebijakan %s tidak ada", orig)
+			}
+			c.WAN.Policies[i] = p
+			return nil
+		}
+		c.WAN.Policies = append(c.WAN.Policies, p)
+		return nil
+	})
+}
+
+func (s *Server) wanPolicyOp(w http.ResponseWriter, r *http.Request) {
+	name, op := r.PathValue("name"), r.PathValue("op")
+	s.mutate(w, r, "/wan", func(c *config.Config) error {
+		ps := c.WAN.Policies
+		i := slices.IndexFunc(ps, func(x config.WANPolicy) bool { return x.Name == name })
+		if i < 0 {
+			return fmt.Errorf("kebijakan %s tidak ada", name)
+		}
+		switch op {
+		case "toggle":
+			ps[i].Disabled = !ps[i].Disabled
+		case "up":
+			if i > 0 {
+				ps[i-1], ps[i] = ps[i], ps[i-1]
+			}
+		case "down":
+			if i < len(ps)-1 {
+				ps[i+1], ps[i] = ps[i], ps[i+1]
+			}
+		case "delete":
+			c.WAN.Policies = slices.Delete(ps, i, i+1)
 		default:
 			return fmt.Errorf("operasi %q tidak dikenal", op)
 		}

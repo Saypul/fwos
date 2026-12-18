@@ -257,6 +257,21 @@ func (m *Monitor) Round(ctx context.Context) {
 	prev := m.route
 	m.mu.Unlock()
 
+	// Policy-routing tables follow their gateway's health: without a
+	// route a policy's traffic falls through to the default route
+	// (strict policies use the other table, which networkd keeps).
+	for i, g := range list {
+		if g.Disabled || g.Dev == "" || !g.Checked {
+			continue
+		}
+		table := fmt.Sprint(config.PBRTable + i)
+		if g.Up {
+			m.Run("ip", "route", "replace", "default", "via", g.Via, "dev", g.Dev, "table", table)
+		} else {
+			m.Run("ip", "route", "del", "default", "table", table)
+		}
+	}
+
 	var err2 error
 	if args != nil {
 		err2 = m.Run("ip", args...)

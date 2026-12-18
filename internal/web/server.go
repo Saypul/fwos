@@ -267,6 +267,8 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("POST /wan/settings", s.wanSettings)
 	authed.HandleFunc("POST /wan/gateways/save", s.wanGatewaySave)
 	authed.HandleFunc("POST /wan/gateways/{name}/{op}", s.wanGatewayOp)
+	authed.HandleFunc("POST /wan/policies/save", s.wanPolicySave)
+	authed.HandleFunc("POST /wan/policies/{name}/{op}", s.wanPolicyOp)
 	authed.HandleFunc("GET /dhcp", s.dhcpPage)
 	authed.HandleFunc("POST /dhcp/servers/save", s.dhcpServerSave)
 	authed.HandleFunc("POST /dhcp/servers/{iface}/delete", s.dhcpServerDelete)

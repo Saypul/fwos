@@ -53,6 +53,58 @@
   <div class="row"><button>Simpan</button>{{if $e.Name}}<a class="btn ghost" href="/wan">Batal</a>{{end}}</div>
 </form>
 
+{{$cnt := $d.Counters}}
+<section class="panel" id="policies">
+  <div class="panel-head"><h2 class="panel-title">Kebijakan routing</h2><span class="muted small">trafik tertentu lewat gateway tertentu; urutan menentukan, yang pertama cocok dipakai</span></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Nama</th><th>Dari</th><th>Ke</th><th>Layanan</th><th>Lewat</th><th>Bila gateway down</th><th class="num">Koneksi</th><th></th></tr></thead>
+  <tbody>
+  {{range $i, $p := .Cfg.WAN.Policies}}{{$live := gwState $st .Gateway}}
+  <tr class="{{if .Disabled}}off{{end}}">
+    <td><b>{{.Name}}</b></td>
+    <td>{{with .From}}zona <b>{{.}}</b>{{end}}{{if and .From .Src}} · {{end}}{{with .Src}}<code>{{join . ", "}}</code>{{end}}</td>
+    <td>{{with .Dst}}<code>{{join . ", "}}</code>{{else}}<span class="muted">internet</span>{{end}}</td>
+    <td>{{if eq .Proto "any"}}<span class="muted">semua</span>{{else}}{{.Proto}}{{with .Ports}} {{join . ","}}{{end}}{{end}}</td>
+    <td><b>{{.Gateway}}</b> {{if $live.Checked}}{{if $live.Up}}<span class="pill ok">up</span>{{else}}<span class="pill bad">down</span>{{end}}{{end}}</td>
+    <td>{{if .Strict}}<span class="tag">tetap (putus)</span>{{else}}ikut gateway utama{{end}}</td>
+    <td class="num">{{with index $cnt (printf "pbr-%s" .Name)}}{{.Packets}}{{else}}-{{end}}</td>
+    <td class="ops">
+      <form method="post" action="/wan/policies/{{.Name}}/up"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost" aria-label="Naikkan {{.Name}}" {{if eq $i 0}}disabled{{end}}>↑</button></form>
+      <form method="post" action="/wan/policies/{{.Name}}/down"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost" aria-label="Turunkan {{.Name}}">↓</button></form>
+      <a class="btn ghost" href="/wan?policy={{.Name}}#pol-form">Edit</a>
+      <form method="post" action="/wan/policies/{{.Name}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
+      <form method="post" action="/wan/policies/{{.Name}}/delete" data-confirm="Hapus kebijakan {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>
+    </td>
+  </tr>
+  {{else}}<tr><td colspan="8" class="muted">Belum ada kebijakan: semua trafik mengikuti route default ({{.Cfg.WAN.Mode}}).</td></tr>{{end}}
+  </tbody></table></div>
+  <p class="panel-note muted small">Koneksi yang masuk lewat sebuah gateway (port forward, akses panel) selalu dibalas lewat gateway yang sama. Trafik antar jaringan internal tidak terpengaruh kebijakan.</p>
+</section>
+
+{{if .Cfg.WAN.Gateways}}
+<form id="pol-form" class="card form" method="post" action="/wan/policies/save">
+  {{$p := $d.Policy}}
+  <h2>{{if $p.Name}}Ubah kebijakan {{$p.Name}}{{else}}Tambah kebijakan{{end}}</h2>
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <input type="hidden" name="orig" value="{{$p.Name}}">
+  <div class="grid">
+    <label>Nama<input name="name" required pattern="[a-z][a-z0-9_\-]{0,30}" value="{{$p.Name}}" placeholder="tamu-isp2"></label>
+    <label>Dari zona<select name="from"><option value="">(pakai alamat sumber)</option>{{range .Cfg.Zones}}<option {{if eq . $p.From}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <label>Alamat sumber <small class="muted">IP/CIDR/objek, opsional</small><input name="src" list="objs" value="{{join $p.Src ", "}}" placeholder="10.10.3.0/24"></label>
+    <label>Tujuan <small class="muted">kosong = mana saja</small><input name="dst" list="objs" value="{{join $p.Dst ", "}}" placeholder="kosong"></label>
+    <label>Protokol<select name="proto">{{range $d.Protos}}<option {{if eq . $p.Proto}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <label>Port tujuan<input name="ports" value="{{join $p.Ports ", "}}" placeholder="5060, 10000-20000"></label>
+    <label>Lewat gateway<select name="gateway">{{range .Cfg.WAN.Gateways}}<option {{if eq .Name $p.Gateway}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+  </div>
+  <div class="row">
+    <label class="check"><input type="checkbox" name="strict" {{if $p.Strict}}checked{{end}}> Tetap di gateway ini walau down (jangan pindah ke gateway lain)</label>
+    <label class="check"><input type="checkbox" name="disabled" {{if $p.Disabled}}checked{{end}}> Nonaktif</label>
+  </div>
+  <div class="row"><button>Simpan</button>{{if $p.Name}}<a class="btn ghost" href="/wan#policies">Batal</a>{{end}}</div>
+</form>
+<datalist id="objs">{{range .Cfg.Objects}}<option value="{{.Name}}">{{end}}</datalist>
+{{end}}
+
 <div class="split even">
 <section class="panel">
   <div class="panel-head"><h2 class="panel-title">Pengaturan</h2></div>
