@@ -83,7 +83,9 @@ func (s *Server) idsAlertsAPI(w http.ResponseWriter, r *http.Request) {
 // rebuild runs an offline rule rebuild in the background after a
 // disable/enable; it takes tens of seconds and the page should not wait.
 func (s *Server) rebuild() {
+	s.bg.Add(1)
 	go func() {
+		defer s.bg.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 		defer cancel()
 		if err := s.ids.Update(ctx, false); err != nil && err != ids.ErrBusy {
@@ -114,7 +116,9 @@ func (s *Server) idsEnable(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) idsUpdate(w http.ResponseWriter, r *http.Request) {
+	s.bg.Add(1)
 	go func() {
+		defer s.bg.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 		defer cancel()
 		if err := s.ids.Update(ctx, true); err != nil && err != ids.ErrBusy {

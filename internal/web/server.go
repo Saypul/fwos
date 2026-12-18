@@ -51,7 +51,8 @@ const Brand = brand.Name
 type Server struct {
 	a           *apply.Applier
 	auth        *auth
-	mu          sync.Mutex // serialises candidate config edits
+	mu          sync.Mutex     // serialises candidate config edits
+	bg          sync.WaitGroup // background jobs started by requests (IDS rule builds)
 	pages       map[string]*template.Template
 	wan         *wan.Monitor
 	pkgs        pkgState

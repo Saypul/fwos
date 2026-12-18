@@ -57,6 +57,8 @@ func newTestServerWith(t *testing.T, tweak func(*Server)) (*httptest.Server, *ht
 	}
 	ts := httptest.NewTLSServer(s.Handler())
 	t.Cleanup(ts.Close)
+	// Before the temp dir goes: background jobs still write into it.
+	t.Cleanup(s.bg.Wait)
 	cl := ts.Client()
 	cl.Jar, _ = cookiejar.New(nil)
 	return ts, cl, a
