@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -47,6 +48,8 @@ type pending struct {
 
 type auth struct {
 	users *users.Store
+	// directory signs in accounts that are not local (LDAP); nil = off.
+	directory func(name, pw string) (role string, err error)
 
 	mu       sync.Mutex
 	sessions map[string]*session
@@ -119,6 +122,14 @@ func (a *auth) login(r *http.Request, name, pw string, require2FA bool) (tok str
 	ip := clientIP(r)
 	if a.locked(ip, "user:"+name) {
 		return "", false, errLocked
+	}
+	if _, local := a.users.Get(name); !local && a.directory != nil {
+		role, err := a.directory(name, pw)
+		if err != nil {
+			a.fail(ip, "user:"+name)
+			return "", false, fmt.Errorf("login direktori: %w", err)
+		}
+		return a.start(users.User{Name: name, Role: role}, ip, false), false, nil
 	}
 	if len(a.users.List()) == 0 {
 		return "", false, errNoUser

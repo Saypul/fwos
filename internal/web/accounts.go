@@ -19,8 +19,11 @@ func (s *Server) accountPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess := sessionOf(r)
-	u, _ := s.auth.users.Get(sess.user)
-	data := map[string]any{"Account": u, "Recovery": len(u.Recovery), "MustSetup": sess.setup2FA}
+	u, local := s.auth.users.Get(sess.user)
+	if !local {
+		u.Name, u.Role = sess.user, sess.role
+	}
+	data := map[string]any{"Account": u, "Recovery": len(u.Recovery), "MustSetup": sess.setup2FA, "Directory": !local}
 	if sess.pendingTOTP != "" {
 		uri := users.URI(sess.pendingTOTP, u.Name, Brand+" "+c.System.Hostname)
 		qr, _ := qrSVG(uri)

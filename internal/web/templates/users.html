@@ -32,6 +32,28 @@
     <label class="grow">Password awal <small class="muted">minimal 10 karakter</small><input name="password" type="password" required minlength="10" autocomplete="new-password"></label>
     <button>Tambah akun</button></form>
 </section>
+{{with .Cfg.Management.LDAP}}
+<section class="panel" id="ldap">
+  <div class="panel-head"><h2 class="panel-title">LDAP / Active Directory</h2>{{if .Enabled}}<span class="pill ok">aktif</span>{{end}}</div>
+  <p class="panel-note muted">Pengguna direktori masuk dengan akun domainnya; role dari grup. Akun lokal di atas dicek lebih dulu dan tetap bisa masuk bila server direktori mati.</p>
+  <form class="form panel-body" method="post" action="/users/ldap"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <label class="check wide"><input type="checkbox" name="enabled" {{if .Enabled}}checked{{end}}> Login LDAP aktif</label>
+      <label>URL server<input name="url" value="{{.URL}}" placeholder="ldaps://dc1.kantor.local"></label>
+      <label>Base DN<input name="base_dn" value="{{.BaseDN}}" placeholder="dc=kantor,dc=local"></label>
+      <label>Bind DN akun layanan<input name="bind_dn" value="{{.BindDN}}" placeholder="cn=svc-firewall,ou=Service,dc=kantor,dc=local"></label>
+      <label>Password akun layanan <small class="muted">kosongkan untuk tetap</small><input name="bind_password" type="password" autocomplete="new-password"></label>
+      <label class="wide">Filter pengguna <small class="muted">%s = nama login</small><input name="user_filter" value="{{.UserFilter}}"></label>
+      <label>Grup admin <small class="muted">nama atau DN</small><input name="admin_group" value="{{.AdminGroup}}" placeholder="FW-Admins"></label>
+      <label>Grup operator<input name="operator_group" value="{{.OperatorGroup}}" placeholder="FW-Operators"></label>
+      <label>Grup viewer<input name="viewer_group" value="{{.ViewerGroup}}" placeholder="FW-Viewers"></label>
+      <label class="check"><input type="checkbox" name="starttls" {{if .StartTLS}}checked{{end}}> StartTLS (untuk ldap://)</label>
+      <label class="check"><input type="checkbox" name="skip_verify" {{if .SkipVerify}}checked{{end}}> Jangan verifikasi sertifikat (CA internal)</label>
+    </div>
+    <div class="row"><button>Simpan</button><button class="ghost" name="test" value="1">Uji koneksi</button></div>
+  </form>
+</section>
+{{end}}
 <section class="panel" id="tokens">
   <div class="panel-head"><h2 class="panel-title">Token API</h2><a href="/api/v1/openapi.json">Spesifikasi OpenAPI</a></div>
   <p class="panel-note muted">Untuk otomatisasi (Ansible, Terraform, skrip): <code>curl -H "Authorization: Bearer &lt;token&gt;" https://&lt;firewall&gt;:{{.Cfg.Management.WebPort}}/api/v1/status</code>. Perubahan lewat API masuk ke konfigurasi kandidat dan berlaku setelah <code>POST /api/v1/apply</code>; tercatat sebagai <code>api:&lt;nama&gt;</code>.</p>

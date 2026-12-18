@@ -8,6 +8,9 @@
   {{if $u.Has2FA}}<span class="state ok"><span class="dot"></span>2FA aktif</span>{{else}}<span class="state warn"><span class="dot"></span>2FA belum aktif</span>{{end}}
 </div>
 
+{{if $d.Directory}}
+<p class="flash ok">Akun ini masuk lewat direktori (LDAP/Active Directory). Password dan kebijakan login diatur di direktori; role berasal dari grupnya.</p>
+{{else}}
 <section class="panel" id="2fa">
   <div class="panel-head"><h2 class="panel-title">Verifikasi dua langkah (2FA)</h2></div>
   <div class="panel-body">
@@ -58,4 +61,5 @@
     <div class="row"><button>Ganti password</button></div>
   </form>
 </section>
+{{end}}
 {{end}}

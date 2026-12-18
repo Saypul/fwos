@@ -612,6 +612,24 @@ type Management struct {
 	WebPort int      `yaml:"web_port"`
 	// Require2FA makes every panel account set up a second factor.
 	Require2FA bool `yaml:"require_2fa,omitempty"`
+	LDAP       LDAP `yaml:"ldap,omitempty"`
+}
+
+// LDAP lets directory accounts (Active Directory, OpenLDAP) sign in to the
+// panel; the role comes from group membership. Local accounts are checked
+// first and keep working when the directory is unreachable. The bind
+// password is kept outside config.yaml.
+type LDAP struct {
+	Enabled       bool   `yaml:"enabled,omitempty"`
+	URL           string `yaml:"url,omitempty"` // ldaps://dc1.kantor.local or ldap://…
+	StartTLS      bool   `yaml:"starttls,omitempty"`
+	SkipVerify    bool   `yaml:"skip_verify,omitempty"`
+	BindDN        string `yaml:"bind_dn,omitempty"`
+	BaseDN        string `yaml:"base_dn,omitempty"`
+	UserFilter    string `yaml:"user_filter,omitempty"` // %s = user name
+	AdminGroup    string `yaml:"admin_group,omitempty"` // group DN or name
+	OperatorGroup string `yaml:"operator_group,omitempty"`
+	ViewerGroup   string `yaml:"viewer_group,omitempty"`
 }
 
 type Interface struct {
@@ -817,6 +835,9 @@ func (c *Config) ApplyDefaults() {
 	}
 	if o.Zone == "" {
 		o.Zone = "ovpn"
+	}
+	if c.Management.LDAP.UserFilter == "" {
+		c.Management.LDAP.UserFilter = "(|(sAMAccountName=%s)(uid=%s))"
 	}
 	if c.Captive.Mode == "" {
 		c.Captive.Mode = "click"
@@ -1193,6 +1214,7 @@ func (c *Config) Validate() error {
 	c.validateIPsec(add)
 	c.validateOpenVPN(add, zones)
 	c.validateCaptive(add, zones)
+	c.validateLDAP(add)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
@@ -2322,5 +2344,27 @@ func (c *Config) validateCaptive(add func(string, ...any), zones map[string]bool
 		if u, err := url.Parse(p.Redirect); err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			add("captive.redirect must be an http(s):// URL")
 		}
+	}
+}
+
+func (c *Config) validateLDAP(add func(string, ...any)) {
+	l := c.Management.LDAP
+	if !l.Enabled {
+		return
+	}
+	u, err := url.Parse(l.URL)
+	if err != nil || (u.Scheme != "ldap" && u.Scheme != "ldaps") || u.Host == "" {
+		add("management.ldap.url must be ldap://host or ldaps://host")
+	} else if u.Scheme == "ldap" && !l.StartTLS {
+		add("management.ldap: plain ldap:// sends passwords in clear; use ldaps:// or starttls")
+	}
+	if l.BaseDN == "" {
+		add("management.ldap.base_dn is required (e.g. dc=kantor,dc=local)")
+	}
+	if !strings.Contains(l.UserFilter, "%s") || !strings.HasPrefix(l.UserFilter, "(") {
+		add("management.ldap.user_filter must be an LDAP filter with %%s for the user name")
+	}
+	if l.AdminGroup == "" && l.OperatorGroup == "" && l.ViewerGroup == "" {
+		add("management.ldap: set at least one of admin_group, operator_group, viewer_group")
 	}
 }

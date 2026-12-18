@@ -54,7 +54,7 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **Backup & riwayat** | Setiap Terapkan menyimpan versi konfigurasi (100 terakhir, dengan status dan pelaku): bandingkan dengan yang berjalan, unduh, pulihkan. Backup penuh `/etc/fwos` (config, kunci, sertifikat, password, rahasia) dengan enkripsi password (AES-256-GCM); pulihkan dari panel atau `fwctl restore`. |
 | **API** | REST `/api/v1` (JSON) dengan **token API** per aplikasi (role, batas IP, masa berlaku): status, konfigurasi, diff, apply/confirm/rollback, rules, objek, blocklist, riwayat, kejadian, WAN, HA; spesifikasi OpenAPI di `/api/v1/openapi.json`. |
 | **Update** | `fwctl update`: pasang rilis GitHub terbaru di tempat (checksum diverifikasi), tanpa install ulang dan tanpa menyentuh config. |
-| **Keamanan panel** | HTTPS (sertifikat self-signed otomatis), **beberapa akun dengan role** (admin, operator, viewer), **2FA TOTP** dengan QR dan kode pemulihan (bisa diwajibkan), password PBKDF2, CSRF, lockout login per IP dan per akun, CSP ketat, secret di luar `config.yaml`. |
+| **Keamanan panel** | HTTPS (sertifikat self-signed otomatis), **beberapa akun dengan role** (admin, operator, viewer), **login LDAP/Active Directory** dengan role dari grup, **2FA TOTP** dengan QR dan kode pemulihan (bisa diwajibkan), password PBKDF2, CSRF, lockout login per IP dan per akun, CSP ketat, secret di luar `config.yaml`. |
 
 ## Konsep dasar
 
@@ -435,6 +435,7 @@ Menu **Sistem → Pengguna** (admin) dan **Akun saya** (semua akun, lewat nama d
 - Instalasi lama: password di `admin.pass` otomatis menjadi akun `admin`.
 - **2FA (TOTP)**: di Akun saya → *Atur 2FA*, pindai QR dengan aplikasi autentikator, masukkan kodenya; 8 kode pemulihan sekali pakai ditampilkan sekali. Login lalu meminta kode 6 angka (kode yang sama tidak bisa dipakai dua kali). `management.require_2fa: true` mewajibkan 2FA: akun tanpa 2FA hanya bisa membuka Akun saya sampai mengaturnya.
 - Lockout: 5 percobaan gagal per IP atau per akun dalam 5 menit. Login, gagal login, perubahan akun dan 2FA tercatat sebagai kejadian (notifikasi).
+- **LDAP / Active Directory** (Pengguna → LDAP, atau `management.ldap`): `url` (`ldaps://` atau `ldap://` + `starttls`), `base_dn`, `bind_dn` akun layanan (passwordnya disimpan di `/etc/fwos/ldap-bind`), `user_filter` (default `(|(sAMAccountName=%s)(uid=%s))`), `admin_group`/`operator_group`/`viewer_group` (nama atau DN). Grup dibaca dari `memberOf` (AD) atau dicari dari grup yang memuat pengguna (OpenLDAP). Akun lokal dicek lebih dulu, jadi tetap bisa masuk bila direktori mati; akun direktori tanpa grup panel ditolak. 2FA TOTP berlaku untuk akun lokal.
 - Console: `fwctl passwd [-u nama]`, `fwctl user list|add <nama> <role>|del <nama>|role <nama> <role>|reset-2fa <nama>`.
 
 ## API untuk otomatisasi
@@ -564,6 +565,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] Login panel dengan LDAP / Active Directory
 - [x] Captive portal (klik, password, voucher)
 - [x] OpenVPN remote access dengan PKI bawaan
 - [x] IPsec site-to-site (route-based, strongSwan)
