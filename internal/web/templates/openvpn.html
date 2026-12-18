@@ -1,0 +1,52 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}{{$o := .Cfg.OpenVPN}}
+<div class="page-head">
+  <div>
+    <h1>OpenVPN</h1>
+    <p class="muted">VPN akses jarak jauh untuk perangkat yang belum bisa memakai WireGuard (aplikasi OpenVPN Connect / OpenVPN GUI). Bentara OS mengelola sertifikatnya sendiri: setiap klien mendapat profil <code>.ovpn</code>, dan klien yang dinonaktifkan atau dihapus langsung dicabut. Klien masuk ke zona <b>{{$o.Zone}}</b>; atur aksesnya dengan rule.</p>
+  </div>
+  {{if $o.Enabled}}<span class="state ok"><span class="dot"></span>{{$o.Proto}}/{{$o.Port}} · {{len $d.Sessions}} online</span>{{else}}<span class="state warn"><span class="dot"></span>Nonaktif</span>{{end}}
+</div>
+
+{{if $o.Enabled}}
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Klien</h2></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Nama</th><th>Status</th><th>Alamat VPN</th><th>Dari</th><th class="num">Masuk / keluar</th><th>Keterangan</th><th></th></tr></thead>
+  <tbody>{{range $o.Clients}}{{$se := index $d.Sessions .Name}}
+  <tr class="{{if .Disabled}}off{{end}}"><td><b>{{.Name}}</b></td>
+    <td>{{if .Disabled}}<span class="tag">dicabut</span>{{else if $se.Name}}<span class="pill ok">online</span> <small class="muted">sejak {{$se.Since}}</small>{{else}}<span class="tag">offline</span>{{end}}</td>
+    <td>{{with $se.Virtual}}<code>{{.}}</code>{{end}}</td><td>{{with $se.Real}}<code>{{.}}</code>{{end}}</td>
+    <td class="num">{{if $se.Name}}{{$se.RxBytes}} / {{$se.TxBytes}}{{else}}-{{end}}</td><td>{{.Comment}}</td>
+    <td class="ops">{{if not .Disabled}}<form method="post" action="/openvpn/clients/{{.Name}}/download"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">Unduh .ovpn</button></form>{{end}}
+      <form method="post" action="/openvpn/clients"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="toggle"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Cabut{{end}}</button></form>
+      <form method="post" action="/openvpn/clients" data-confirm="Hapus klien {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="delete"><button class="ghost danger">Hapus</button></form></td></tr>
+  {{else}}<tr><td colspan="7" class="muted">Belum ada klien.</td></tr>{{end}}</tbody></table></div>
+  <form class="form inline-form panel-foot" method="post" action="/openvpn/clients"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="add">
+    <label>Nama<input name="name" required pattern="[a-z][a-z0-9_\-]{0,30}" placeholder="laptop-budi"></label>
+    <label class="grow">Keterangan<input name="comment" maxlength="120"></label>
+    <button>Tambah klien</button></form>
+  <p class="panel-note muted small">Sertifikat klien baru dibuat saat Terapkan; setelah itu profil bisa diunduh.</p>
+</section>
+{{end}}
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Pengaturan</h2></div>
+  <form class="form panel-body" method="post" action="/openvpn/settings"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <label class="check wide"><input type="checkbox" name="enabled" {{if $o.Enabled}}checked{{end}}> OpenVPN aktif</label>
+      <label>Protokol<select name="proto"><option value="udp" {{if eq $o.Proto "udp"}}selected{{end}}>UDP (disarankan)</option><option value="tcp" {{if eq $o.Proto "tcp"}}selected{{end}}>TCP (lewat jaringan yang memblokir UDP)</option></select></label>
+      <label>Port<input name="port" type="number" min="1" max="65535" value="{{$o.Port}}"></label>
+      <label>Jaringan klien<input name="network" value="{{$o.Network}}"></label>
+      <label>Alamat yang dihubungi klien <small class="muted">IP publik atau nama host</small><input name="endpoint" value="{{$o.Endpoint}}" placeholder="vpn.kantor.id"></label>
+      <fieldset class="wide"><legend>Buka port di zona</legend>
+        {{$z := $o.ListenZones}}{{range .Cfg.Zones}}{{if ne . $o.Zone}}<label class="check"><input type="checkbox" name="listen_zones" value="{{.}}" {{if has $z .}}checked{{end}}> {{.}}</label>{{end}}{{end}}</fieldset>
+      <label class="wide">Jaringan yang diarahkan ke VPN <small class="muted">CIDR, pisahkan koma</small><input name="routes" value="{{join $o.Routes ", "}}" placeholder="10.10.0.0/16"></label>
+      <label>DNS untuk klien<input name="dns" value="{{join $o.DNS ", "}}"></label>
+      <label class="check"><input type="checkbox" name="full_tunnel" {{if $o.FullTunnel}}checked{{end}}> Semua trafik klien lewat VPN</label>
+    </div>
+    <div class="row"><button>Simpan</button></div>
+  </form>
+</section>
+<p class="muted small">Bila firewall di belakang router lain, teruskan port {{$o.Proto}}/{{$o.Port}} ke firewall, dan beri route ke jaringan klien {{$o.Network}} lewat firewall di router internal.</p>
+{{end}}

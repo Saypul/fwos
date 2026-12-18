@@ -49,6 +49,9 @@ func All(c *config.Config, sec *wireguard.Secrets) (Files, error) {
 		files[NTPConf] = n
 	}
 	files[QoSScript] = QoS(c)
+	if ov := OpenVPNServer(c); ov != "" {
+		files[OVPNConf] = ov
+	}
 	if sw := Swanctl(c); sw != "" {
 		files[SwanctlConf] = sw
 	}
@@ -176,7 +179,7 @@ func Nftables(c *config.Config) (string, error) {
 	}
 	svcInput, svcForward, svcNat := serviceRules(c)
 	ipsecIn, ipsecFwd := ipsecRules(c)
-	for _, l := range append(append(haRules(c), ipsecIn...), svcInput...) {
+	for _, l := range append(append(append(haRules(c), ipsecIn...), openvpnRules(c)...), svcInput...) {
 		w.rule(config.ChainInput, l)
 	}
 	for _, l := range ipsecFwd {

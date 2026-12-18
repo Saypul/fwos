@@ -43,7 +43,34 @@ type Config struct {
 	QoS        QoS         `yaml:"qos,omitempty"`
 	HA         HA          `yaml:"ha,omitempty"`
 	IPsec      IPsec       `yaml:"ipsec,omitempty"`
+	OpenVPN    OpenVPN     `yaml:"openvpn,omitempty"`
 }
+
+// OpenVPN is a remote-access VPN server for clients that cannot use
+// WireGuard. Bentara OS keeps its own certificate authority; each client
+// has a certificate, revoked when the client is disabled or removed.
+type OpenVPN struct {
+	Enabled     bool         `yaml:"enabled,omitempty"`
+	Port        int          `yaml:"port,omitempty"`
+	Proto       string       `yaml:"proto,omitempty"` // udp | tcp
+	Network     string       `yaml:"network,omitempty"`
+	Zone        string       `yaml:"zone,omitempty"`
+	ListenZones []string     `yaml:"listen_zones,omitempty"`
+	Endpoint    string       `yaml:"endpoint,omitempty"` // host name or address clients dial
+	Routes      []string     `yaml:"routes,omitempty"`   // networks pushed to clients
+	FullTunnel  bool         `yaml:"full_tunnel,omitempty"`
+	DNS         []string     `yaml:"dns,omitempty"`
+	Clients     []OVPNClient `yaml:"clients,omitempty"`
+}
+
+type OVPNClient struct {
+	Name     string `yaml:"name"`
+	Disabled bool   `yaml:"disabled,omitempty"`
+	Comment  string `yaml:"comment,omitempty"`
+}
+
+// OVPNDevice is the OpenVPN server's tun interface.
+const OVPNDevice = "ovpn0"
 
 // IPsec runs route-based site-to-site tunnels (strongSwan, IKEv2 or
 // IKEv1, pre-shared key): each tunnel is an XFRM interface ipsecN in a
@@ -759,6 +786,19 @@ func (c *Config) ApplyDefaults() {
 			t.ESPProposals = "aes256gcm16-ecp256,aes256-sha256-modp2048,aes128-sha256-modp2048,aes256gcm16,aes256-sha256"
 		}
 	}
+	o := &c.OpenVPN
+	if o.Port == 0 {
+		o.Port = 1194
+	}
+	if o.Proto == "" {
+		o.Proto = "udp"
+	}
+	if o.Network == "" {
+		o.Network = "10.98.0.0/24"
+	}
+	if o.Zone == "" {
+		o.Zone = "ovpn"
+	}
 	if c.HA.Role == "" {
 		c.HA.Role = "primary"
 	}
@@ -839,6 +879,10 @@ func (c *Config) Zones() []string {
 		seen[c.WireGuard.Zone] = true
 		zones = append(zones, c.WireGuard.Zone)
 	}
+	if c.OpenVPN.Enabled && !seen[c.OpenVPN.Zone] {
+		seen[c.OpenVPN.Zone] = true
+		zones = append(zones, c.OpenVPN.Zone)
+	}
 	for _, t := range c.IPsec.Tunnels {
 		if !t.Disabled && !seen[t.Zone] {
 			seen[t.Zone] = true
@@ -863,6 +907,9 @@ func (c *Config) ZoneDevices(zone string) []string {
 		if !t.Disabled && t.Zone == zone {
 			devs = append(devs, IPsecDevice(i))
 		}
+	}
+	if c.OpenVPN.Enabled && c.OpenVPN.Zone == zone {
+		devs = append(devs, OVPNDevice)
 	}
 	return devs
 }
@@ -1116,6 +1163,7 @@ func (c *Config) Validate() error {
 	c.validateQoS(add)
 	c.validateHA(add)
 	c.validateIPsec(add)
+	c.validateOpenVPN(add, zones)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
@@ -1171,6 +1219,11 @@ func (c *Config) SafeAddrs() []netip.Prefix {
 					out = append(out, q)
 				}
 			}
+		}
+	}
+	if c.OpenVPN.Enabled {
+		if p, err := netip.ParsePrefix(c.OpenVPN.Network); err == nil {
+			out = append(out, p.Masked())
 		}
 	}
 	m, _ := c.ResolveAddrs(c.Management.Allow)
@@ -2151,6 +2204,62 @@ func (c *Config) validateIPsec(add func(string, ...any)) {
 		}
 		if !commentRe.MatchString(t.Comment) {
 			add("%s: comment contains forbidden characters", where)
+		}
+	}
+}
+
+func (c *Config) validateOpenVPN(add func(string, ...any), zones map[string]bool) {
+	o := c.OpenVPN
+	if !o.Enabled {
+		return
+	}
+	if o.Port < 1 || o.Port > 65535 || o.Port == c.Management.WebPort {
+		add("openvpn.port must be 1..65535 and not the panel port")
+	}
+	if o.Proto != "udp" && o.Proto != "tcp" {
+		add("openvpn.proto must be udp or tcp")
+	}
+	n, err := netip.ParsePrefix(o.Network)
+	if err != nil || !n.Addr().Is4() || n.Bits() > 29 || n.Masked() != n {
+		add("openvpn.network must be an IPv4 network like 10.98.0.0/24")
+	}
+	if !nameRe.MatchString(o.Zone) {
+		add("openvpn.zone %q is invalid", o.Zone)
+	}
+	for _, i := range c.Interfaces {
+		if i.Zone == o.Zone {
+			add("openvpn.zone %q is already used by interface %s", o.Zone, i.Name)
+		}
+	}
+	if len(o.ListenZones) == 0 {
+		add("openvpn.listen_zones is empty: no zone would accept the VPN port")
+	}
+	for _, z := range o.ListenZones {
+		if !zones[z] || z == o.Zone {
+			add("openvpn.listen_zones: unknown zone %q", z)
+		}
+	}
+	if o.Endpoint == "" || strings.ContainsAny(o.Endpoint, " /:\"") {
+		add("openvpn.endpoint must be the host name or address clients connect to")
+	}
+	for _, r := range o.Routes {
+		if p, err := netip.ParsePrefix(r); err != nil || !p.Addr().Is4() {
+			add("openvpn.routes %q must be IPv4 CIDR", r)
+		}
+	}
+	for _, d := range o.DNS {
+		if _, err := netip.ParseAddr(d); err != nil {
+			add("openvpn.dns %q is not an IP address", d)
+		}
+	}
+	names := map[string]bool{}
+	for _, cl := range o.Clients {
+		if !nameRe.MatchString(cl.Name) || names[cl.Name] {
+			add("openvpn client %q: name invalid or duplicated", cl.Name)
+		}
+		names[cl.Name] = true
+		if !commentRe.MatchString(cl.Comment) {
+			add("openvpn client %s: comment contains forbidden characters", cl.Name)
 		}
 	}
 }

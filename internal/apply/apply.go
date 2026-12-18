@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"fwos/internal/config"
+	"fwos/internal/ovpn"
 	"fwos/internal/render"
 	"fwos/internal/wireguard"
 )
@@ -42,6 +43,8 @@ const (
 	ipsecConf    = "etc/swanctl/conf.d/fwos.conf"
 	ipsecSecrets = "etc/swanctl/conf.d/fwos-secrets.conf"
 	ipsecUnit    = "strongswan"
+	ovpnConf     = "etc/fwos/openvpn/server.conf"
+	ovpnUnit     = "fwos-openvpn"
 	// IPsecPSKFile holds the pre-shared keys by tunnel name (JSON).
 	IPsecPSKFile = "etc/fwos/ipsec-psk.json"
 )
@@ -79,7 +82,7 @@ func (a *Applier) pendingPath() string   { return a.p("etc/fwos/rollback/pending
 
 // installed lists the system files fwos owns, relative to Root.
 func (a *Applier) installed() ([]string, error) {
-	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf, qosScript, haConf, ctdConf, ipsecConf, ipsecSecrets}
+	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf, qosScript, haConf, ctdConf, ipsecConf, ipsecSecrets, ovpnConf}
 	nd, err := filepath.Glob(a.p("etc/systemd/network/" + render.NetworkdPrefix + "*"))
 	if err != nil {
 		return nil, err
@@ -115,6 +118,8 @@ func target(name string) string {
 		return haConf
 	case name == render.SwanctlConf:
 		return ipsecConf
+	case name == render.OVPNConf:
+		return ovpnConf
 	case name == render.ConntrackdConf:
 		return ctdConf
 	case name == ipsecSecretsName:
@@ -187,6 +192,23 @@ func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string
 	prevCtd, _ := os.ReadFile(a.p(ctdConf))
 	prevIPsec, _ := os.ReadFile(a.p(ipsecConf))
 	prevIPsec = append(prevIPsec, a.readIPsecSecrets()...)
+	prevOVPN, _ := os.ReadFile(a.p(ovpnConf))
+	ovpnChanged := false
+	if c.OpenVPN.Enabled {
+		pki := ovpn.PKI{Dir: a.p("etc/fwos/openvpn")}
+		if err := pki.Ensure(c.System.Hostname); err != nil {
+			return fmt.Errorf("openvpn PKI: %w", err)
+		}
+		var active []string
+		for _, cl := range c.OpenVPN.Clients {
+			if !cl.Disabled {
+				active = append(active, cl.Name)
+			}
+		}
+		if ovpnChanged, err = pki.Sync(active); err != nil {
+			return fmt.Errorf("openvpn clients: %w", err)
+		}
+	}
 	files[ipsecSecretsName] = render.SwanctlSecrets(c, a.IPsecPSK())
 	if render.Swanctl(c) == "" {
 		delete(files, ipsecSecretsName)
@@ -199,6 +221,14 @@ func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string
 		return err
 	}
 	if err := a.activate(string(prevWG), prevIDS, string(prevDNS), string(prevNTP), string(prevQoS), string(prevHA), string(prevCtd), string(prevIPsec)); err != nil {
+		a.restoreAndActivate()
+		return fmt.Errorf("activation failed, previous state restored: %w", err)
+	}
+	// Revoked clients must drop their sessions: restart on PKI changes.
+	if ovpnChanged {
+		prevOVPN = nil
+	}
+	if err := a.activateService(ovpnConf, ovpnUnit, string(prevOVPN), "/usr/sbin/openvpn", "openvpn"); err != nil {
 		a.restoreAndActivate()
 		return fmt.Errorf("activation failed, previous state restored: %w", err)
 	}
@@ -300,7 +330,7 @@ func (a *Applier) removeOwned() error {
 		return err
 	}
 	for _, rel := range files {
-		if strings.HasPrefix(rel, "etc/systemd/network/") || rel == wgConf || strings.HasPrefix(rel, "etc/fwos/suricata") || rel == dnsConf || rel == ntpConf || rel == haConf || rel == ctdConf || rel == ipsecConf || rel == ipsecSecrets {
+		if strings.HasPrefix(rel, "etc/systemd/network/") || rel == wgConf || strings.HasPrefix(rel, "etc/fwos/suricata") || rel == dnsConf || rel == ntpConf || rel == haConf || rel == ctdConf || rel == ipsecConf || rel == ipsecSecrets || rel == ovpnConf {
 			if err := os.Remove(a.p(rel)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -343,6 +373,9 @@ func (a *Applier) restoreFiles() error {
 func (a *Applier) restoreAndActivate() error {
 	err := a.restoreFiles()
 	if aerr := a.activate("", "", "", "\x00", "\x00", "", "", "\x00"); err == nil {
+		err = aerr
+	}
+	if aerr := a.activateService(ovpnConf, ovpnUnit, "", "/usr/sbin/openvpn", "openvpn"); err == nil {
 		err = aerr
 	}
 	return err

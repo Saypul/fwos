@@ -1,0 +1,15 @@
+[Unit]
+Description=Bentara OS OpenVPN server
+Documentation=file:///usr/share/doc/fwos/README.md
+After=network-online.target fwos-firewall.service
+Wants=network-online.target
+ConditionPathExists=/etc/fwos/openvpn/server.conf
+
+[Service]
+ExecStart=/usr/sbin/openvpn --config /etc/fwos/openvpn/server.conf
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

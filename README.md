@@ -43,6 +43,7 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **Anti-DDoS** | Batas per IP sumber untuk SYN flood, koneksi bersamaan, UDP dan ICMP flood; batas khusus dan total per port; buang paket TCP tidak valid, bogon dan spoofing; pelanggar berulang otomatis di-ban; daftar penyerang teratas dan pemakaian tabel koneksi di panel. |
 | **Blocklist** | Feed (Spamhaus DROP, FireHOL, dll.) diperbarui otomatis, blokir manual seketika (juga dari halaman Log), **auto-ban scanner** di kernel. Di-drop sebelum conntrack. **Halaman blokir** untuk klien yang membuka situs terblokir. |
 | **VPN** | WireGuard untuk HP/laptop dan site-to-site; tambah peer dari web dengan **QR code**; zona `vpn` sendiri; peer baru tanpa memutus tunnel lain. |
+| **OpenVPN** | VPN akses jarak jauh (UDP atau TCP) dengan PKI bawaan: profil `.ovpn` per klien diunduh dari panel, klien yang dicabut ditolak lewat CRL, route/DNS/full-tunnel di-push; status klien online. |
 | **IPsec** | Tunnel site-to-site **route-based** (strongSwan, IKEv2/IKEv1, PSK): tiap tunnel menjadi interface `ipsecN` dalam zona, sehingga rule/NAT/QoS berlaku biasa; MSS clamping; status dan tombol sambung/putus. |
 | **IDS / IPS** | Suricata 7 + ET Open; mode pasif (alert) atau inline NFQUEUE **fail-open**; update rule otomatis & reload live; matikan signature / blokir sumber dari tabel alert. |
 | **High availability** | Pasangan dua firewall: **VRRP** (keepalived) memindahkan alamat virtual ke node sehat (failover < 1 detik dalam uji), **conntrackd** menyinkronkan tabel koneksi, dan **sinkronisasi konfigurasi** terenkripsi dari primary ke secondary (termasuk kunci WireGuard); status dan notifikasi failover. |
@@ -365,6 +366,10 @@ Klien memakai DNS dari `wireguard.client_dns` (default `system.dns`). Pastikan a
 
 Kunci server dan preshared key disimpan di `/etc/fwos/wireguard/` (mode 0600), tidak di `config.yaml`, sehingga tidak muncul di editor YAML maupun diff. Status peer (online, handshake terakhir, trafik) bisa dilihat di menu VPN atau dengan `wg show`.
 
+## OpenVPN
+
+Menu **Jaringan → OpenVPN** atau `openvpn:` di `config.yaml` (`enabled`, `proto` udp/tcp, `port`, `network`, `zone`, `listen_zones`, `endpoint`, `routes`, `dns`, `full_tunnel`, `clients`). Bentara OS membuat CA sendiri (ECDSA P-256, `/etc/fwos/openvpn`), sertifikat server, kunci `tls-crypt`, dan sertifikat per klien saat Terapkan. Profil `.ovpn` (semua sertifikat di dalamnya) diunduh dari panel. Klien yang dinonaktifkan atau dihapus dicabut lewat CRL dan sesi yang berjalan diputus. Klien masuk ke interface `ovpn0` di zonanya; atur akses dengan rule, dan beri route ke `network` lewat firewall di router internal. Gunakan WireGuard bila perangkat mendukungnya (lebih cepat); OpenVPN untuk kompatibilitas, termasuk TCP 443 di jaringan yang ketat.
+
 ## IPsec site-to-site
 
 Menu **Jaringan → IPsec** atau `ipsec.tunnels` di `config.yaml`:
@@ -554,6 +559,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] OpenVPN remote access dengan PKI bawaan
 - [x] IPsec site-to-site (route-based, strongSwan)
 - [x] REST API dengan token dan spesifikasi OpenAPI
 - [x] High availability: VRRP, sinkronisasi koneksi dan konfigurasi
