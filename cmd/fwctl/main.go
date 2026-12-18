@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"fwos/internal/brand"
 	"fwos/internal/config"
 	"fwos/internal/hasync"
+	"fwos/internal/inspect"
 	"fwos/internal/netinfo"
 	"fwos/internal/render"
 	"fwos/internal/setup"
@@ -64,6 +66,7 @@ const usage = `fwctl - Bentara OS (fwos) firewall control
   fwctl ha status|secret|sync      high availability: state, set the shared secret, push the config to the secondary
   fwctl ha-notify <type> <name> <state> [prio]  VRRP transition hook (run by keepalived)
   fwctl token list|add <name> <role> [allowed-cidr...]|del <name>   API tokens (/api/v1)
+  fwctl inspect-proxy [-c file]    run the TLS inspection proxy in the foreground (fwos-web runs it normally)
   fwctl backup [-o file] [-password]   archive /etc/fwos (config, keys, passwords); asks for an encryption password
   fwctl restore <file> [-with-password]  restore a backup (its config becomes the candidate) or a config.yaml
   fwctl history [show|restore <id>]     applied configuration versions
@@ -165,6 +168,12 @@ func main() {
 		err = haNotify(fs.Args())
 	case "ha":
 		err = haCmd(a, fs.Args())
+	case "inspect-proxy":
+		path := *cfgPath
+		if path == a.CandidatePath() {
+			path = a.RunningPath()
+		}
+		err = inspectProxy(path, filepath.Join(a.StateDir(), "tlsinspect"))
 	case "token":
 		err = tokenCmd(users.New(a.StateDir()), fs.Args())
 	case "user":
@@ -774,4 +783,30 @@ func tokenCmd(st *users.Store, args []string) error {
 		return st.DeleteToken(args[1])
 	}
 	return fmt.Errorf("usage: fwctl token list|add <name> <role> [cidr...]|del <name>")
+}
+
+func inspectProxy(cfgPath, caDir string) error {
+	if v := os.Getenv("FWOS_INSPECT_CA_DIR"); v != "" {
+		caDir = v
+	}
+	c, err := config.Load(cfgPath)
+	if err != nil {
+		return err
+	}
+	ca, err := inspect.LoadCA(caDir, c.System.Hostname)
+	if err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", config.InspectPort))
+	if err != nil {
+		return err
+	}
+	p := &inspect.Proxy{CA: ca, Policy: func() inspect.Policy {
+		pol := inspect.BasicPolicy(c.Inspect)
+		pol.BlockPage = func(w http.ResponseWriter, host, path, reason string) {
+			http.Error(w, "BLOCKED "+host+path+": "+reason, http.StatusForbidden)
+		}
+		return pol
+	}}
+	return p.Serve(ln)
 }

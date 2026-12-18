@@ -1,0 +1,48 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}{{$in := .Cfg.Inspect}}
+<div class="page-head">
+  <div>
+    <h1>SSL inspection</h1>
+    <p class="muted">Mendekripsi HTTPS dari zona yang dipilih agar filter bisa bekerja per URL dan halaman blokir tampil tanpa peringatan sertifikat. Firewall menampilkan sertifikat dari CA Bentara (pasang di perangkat klien) dan memeriksa sertifikat asli setiap situs. Domain di daftar bypass tidak pernah didekripsi.</p>
+  </div>
+  {{if $in.Active}}<span class="state ok"><span class="dot"></span>Aktif di {{join $in.Zones ", "}}</span>{{else}}<span class="state warn"><span class="dot"></span>Nonaktif</span>{{end}}
+</div>
+<p class="flash warn">Dekripsi membuka isi komunikasi pengguna (termasuk kata sandi). Pastikan ada dasar hukum dan pemberitahuan kepada pengguna sesuai kebijakan perusahaan dan peraturan (UU PDP), dan masukkan situs perbankan, kesehatan dan layanan pribadi ke daftar bypass.</p>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">CA untuk perangkat klien</h2>
+    <form method="post" action="/inspect/ca"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">Unduh sertifikat CA</button></form></div>
+  <div class="panel-body small"><ol>
+    <li><b>Windows (domain):</b> Group Policy → Computer Configuration → Windows Settings → Security Settings → Public Key Policies → Trusted Root Certification Authorities → Import.</li>
+    <li><b>Windows / macOS manual:</b> buka file .crt → pasang ke "Trusted Root Certification Authorities" / Keychain "System", set "Always Trust".</li>
+    <li><b>Android / iOS:</b> lewat MDM; pada iOS aktifkan juga di Settings → General → About → Certificate Trust Settings.</li>
+    <li><b>Firefox:</b> security.enterprise_roots.enabled = true, atau impor di Settings → Certificates.</li>
+  </ol></div>
+</section>
+
+{{with $d.URLs}}
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">URL terbaru</h2></div>
+  <div class="table-wrap flush scroll"><table><thead><tr><th>Waktu</th><th>Klien</th><th>URL</th><th>Hasil</th></tr></thead>
+  <tbody>{{range .}}<tr><td class="nowrap">{{.Time.Format "15:04:05"}}</td><td><code>{{.Client}}</code></td><td class="url"><code>https://{{.Host}}{{.Path}}</code></td>
+    <td>{{if .Blocked}}<span class="pill bad" title="{{.Blocked}}">diblokir</span>{{else}}<span class="muted">diizinkan</span>{{end}}</td></tr>{{end}}</tbody></table></div>
+</section>
+{{end}}
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Pengaturan</h2></div>
+  <form class="form panel-body" method="post" action="/inspect/settings"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <fieldset class="wide"><legend>Inspeksi HTTPS dari zona <small class="muted">zona klien; kosong = mati</small></legend>
+        {{$z := $in.Zones}}{{range .Cfg.Zones}}<label class="check"><input type="checkbox" name="zones" value="{{.}}" {{if has $z .}}checked{{end}}> {{.}}</label>{{end}}</fieldset>
+      <label class="wide">Bypass (tidak didekripsi) <small class="muted">domain beserta subdomainnya, pisahkan koma</small><input name="bypass" value="{{join $in.Bypass ", "}}" placeholder="klikbca.com, bankmandiri.co.id, bpjs-kesehatan.go.id, apple.com"></label>
+      <label class="wide">Blokir URL <small class="muted">satu per baris: domain atau domain/awalan-path</small><textarea name="block_urls" rows="4" placeholder="youtube.com/shorts&#10;facebook.com/games">{{range $in.BlockURLs}}{{.}}
+{{end}}</textarea></label>
+      <label class="check"><input type="checkbox" name="block_quic" {{if $in.BlockQUIC}}checked{{end}}> Tolak QUIC (UDP 443) agar browser memakai HTTPS yang bisa diinspeksi</label>
+      <label class="check"><input type="checkbox" name="log_urls" {{if $in.LogURLs}}checked{{end}}> Catat URL (journal, syslog, tabel di atas)</label>
+    </div>
+    <div class="row"><button>Simpan</button></div>
+  </form>
+</section>
+<p class="muted small">Filter DNS dan blokir manual juga berlaku di sini, sekarang dengan halaman blokir yang tampil untuk HTTPS. Aplikasi dengan certificate pinning (beberapa aplikasi bank/HP) tidak bisa diinspeksi: masukkan domainnya ke bypass.</p>
+{{end}}

@@ -45,7 +45,26 @@ type Config struct {
 	IPsec      IPsec       `yaml:"ipsec,omitempty"`
 	OpenVPN    OpenVPN     `yaml:"openvpn,omitempty"`
 	Captive    Captive     `yaml:"captive,omitempty"`
+	Inspect    Inspect     `yaml:"tls_inspect,omitempty"`
 }
+
+// Inspect decrypts HTTPS from the clients of Zones (SSL inspection): a
+// transparent proxy presents certificates from Bentara OS's own CA, which
+// the clients must trust, and connects to the real site itself (checking
+// its certificate). Bypass domains are relayed without decryption. Mind
+// the privacy and legal obligations of decrypting users' traffic.
+type Inspect struct {
+	Zones     []string `yaml:"zones,omitempty"`      // empty = off
+	Bypass    []string `yaml:"bypass,omitempty"`     // domains (and subdomains) never decrypted
+	BlockURLs []string `yaml:"block_urls,omitempty"` // "host/path-prefix" or "host"
+	LogURLs   bool     `yaml:"log_urls,omitempty"`
+	BlockQUIC bool     `yaml:"block_quic,omitempty"`
+}
+
+func (i Inspect) Active() bool { return len(i.Zones) > 0 }
+
+// InspectPort is where the TLS inspection proxy listens.
+const InspectPort = 8083
 
 // Captive puts the clients of Zones behind a login page: until a device
 // signs in (accepting the terms, with the shared password or a voucher)
@@ -1215,6 +1234,7 @@ func (c *Config) Validate() error {
 	c.validateOpenVPN(add, zones)
 	c.validateCaptive(add, zones)
 	c.validateLDAP(add)
+	c.validateInspect(add, zones)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
@@ -2366,5 +2386,31 @@ func (c *Config) validateLDAP(add func(string, ...any)) {
 	}
 	if l.AdminGroup == "" && l.OperatorGroup == "" && l.ViewerGroup == "" {
 		add("management.ldap: set at least one of admin_group, operator_group, viewer_group")
+	}
+}
+
+func (c *Config) validateInspect(add func(string, ...any), zones map[string]bool) {
+	in := c.Inspect
+	if !in.Active() {
+		return
+	}
+	for _, z := range in.Zones {
+		if !zones[z] {
+			add("tls_inspect.zones: unknown zone %q", z)
+		}
+		if slices.Contains(c.DDoS.Zones, z) || slices.Contains(c.Blocklist.Zones, z) {
+			add("tls_inspect.zones: %q is internet-facing; inspect client zones only", z)
+		}
+	}
+	for _, d := range in.Bypass {
+		if !ValidDomain(strings.TrimPrefix(d, "*.")) {
+			add("tls_inspect.bypass: %q is not a domain", d)
+		}
+	}
+	for _, u := range in.BlockURLs {
+		host, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(u, "https://"), "http://"), "/")
+		if !ValidDomain(strings.ToLower(host)) {
+			add("tls_inspect.block_urls: %q must be host or host/path", u)
+		}
 	}
 }

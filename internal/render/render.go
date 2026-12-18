@@ -173,6 +173,9 @@ func Nftables(c *config.Config) (string, error) {
 		return "", err
 	}
 	capNat, capIn, capFwd := captive(c, w)
+	insNat, insIn, insFwd := inspectRules(c)
+	capIn = append(capIn, insIn...)
+	capFwd = append(insFwd, capFwd...)
 	for _, l := range capFwd {
 		w.rule(config.ChainForward, l)
 	}
@@ -223,6 +226,7 @@ func Nftables(c *config.Config) (string, error) {
 	b.WriteString(svcNat)
 	b.WriteString(geoChain)
 	b.WriteString(capNat)
+	b.WriteString(insNat)
 	b.WriteString(qosChain)
 
 	b.WriteString(`	chain input {

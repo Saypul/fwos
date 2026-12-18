@@ -46,6 +46,7 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **VPN** | WireGuard untuk HP/laptop dan site-to-site; tambah peer dari web dengan **QR code**; zona `vpn` sendiri; peer baru tanpa memutus tunnel lain. |
 | **OpenVPN** | VPN akses jarak jauh (UDP atau TCP) dengan PKI bawaan: profil `.ovpn` per klien diunduh dari panel, klien yang dicabut ditolak lewat CRL, route/DNS/full-tunnel di-push; status klien online. |
 | **IPsec** | Tunnel site-to-site **route-based** (strongSwan, IKEv2/IKEv1, PSK): tiap tunnel menjadi interface `ipsecN` dalam zona, sehingga rule/NAT/QoS berlaku biasa; MSS clamping; status dan tombol sambung/putus. |
+| **SSL inspection** | Proxy HTTPS transparan per zona: sertifikat dari CA Bentara (unduh dan pasang di klien), sertifikat situs asli tetap diverifikasi, **blokir per URL/path**, filter DNS dan blocklist dengan halaman blokir HTTPS, daftar **bypass** tanpa dekripsi (bank, kesehatan, aplikasi pinning), tolak QUIC, log URL. |
 | **IDS / IPS** | Suricata 7 + ET Open; mode pasif (alert) atau inline NFQUEUE **fail-open**; update rule otomatis & reload live; matikan signature / blokir sumber dari tabel alert. |
 | **High availability** | Pasangan dua firewall: **VRRP** (keepalived) memindahkan alamat virtual ke node sehat (failover < 1 detik dalam uji), **conntrackd** menyinkronkan tabel koneksi, dan **sinkronisasi konfigurasi** terenkripsi dari primary ke secondary (termasuk kunci WireGuard); status dan notifikasi failover. |
 | **Instalasi** | ISO online (±70 MB) dan **offline** (±850 MB, tanpa internet, dengan firmware untuk bare metal); installer memilih NIC & disk, menanyakan IP manajemen, akses dan password langkah demi langkah; boot pertama langsung aktif. |
@@ -392,6 +393,12 @@ ipsec:
 
 Pre-shared key diisi di panel (disimpan di `/etc/fwos/ipsec-psk.json`, 0600, bukan di `config.yaml`). Setiap tunnel menjadi interface XFRM `ipsec0`, `ipsec1`… dengan route ke subnet remote; akses diatur dengan rule zona (mis. `from: ipsec` → `to: dist`). Proposal bawaan: AES-GCM/ECP256 dengan cadangan AES-CBC-SHA256/MODP2048. Tunnel dicoba terus sampai peer siap, dan dibangun ulang otomatis saat ada trafik (trap). UDP 500/4500 dan ESP dibuka otomatis; bila firewall di belakang router lain, teruskan UDP 500 dan 4500 ke firewall (NAT-T). Paket `strongswan-swanctl` dan `charon-systemd` ada di ISO (instalasi lama: `fwctl packages`).
 
+## SSL inspection
+
+Menu **Firewall → SSL inspection** atau `tls_inspect:` di `config.yaml` (`zones`, `bypass`, `block_urls`, `block_quic`, `log_urls`). HTTPS (TCP 443) dari zona klien dibelokkan ke proxy di firewall (port 8083). Proxy membaca SNI; domain `bypass` dan koneksi tanpa SNI diteruskan apa adanya tanpa dekripsi. Selebihnya, proxy menampilkan sertifikat yang ditandatangani CA Bentara (`/etc/fwos/tlsinspect/ca.crt`, unduh dari panel, pasang di klien lewat GPO/MDM) dan menyambung ke **IP tujuan asli** sambil memverifikasi sertifikat asli situs, sehingga SNI palsu tidak bisa dipakai untuk menembus tujuan lain. Di dalam proxy berlaku `block_urls` (domain atau domain/awalan-path), filter DNS dan blokir manual, dengan halaman blokir yang tampil benar di HTTPS. `block_quic` menolak UDP 443 agar browser memakai TCP. Tamu captive portal baru diinspeksi setelah masuk.
+
+Catatan: dekripsi membuka isi komunikasi pengguna; pastikan dasar hukum dan pemberitahuan (UU PDP), dan masukkan perbankan/kesehatan ke bypass. Aplikasi dengan certificate pinning harus di-bypass.
+
 ## IDS / IPS (Suricata)
 
 Suricata 7 dengan rule ET Open, dikelola dari menu **IDS**.
@@ -565,6 +572,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] SSL inspection (proxy HTTPS transparan, blokir URL, bypass)
 - [x] Login panel dengan LDAP / Active Directory
 - [x] Captive portal (klik, password, voucher)
 - [x] OpenVPN remote access dengan PKI bawaan

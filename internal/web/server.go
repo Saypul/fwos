@@ -70,6 +70,7 @@ type Server struct {
 	blockedTpl *template.Template
 	portalTpl  *template.Template
 	captive    *captive.Manager
+	urls       urlLog
 
 	traffic *sampler
 	journal journalFunc
@@ -168,6 +169,7 @@ func (s *Server) ListenAndServe() error {
 	go s.idsLoop()
 	go s.serveBlockPage()
 	go s.serveCaptive()
+	go s.serveInspect()
 	go s.captiveLoop()
 	go s.wanLoop()
 	go s.ensurePackages()
@@ -294,6 +296,9 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /ipsec", s.ipsecPage)
 	authed.HandleFunc("POST /ipsec/save", s.ipsecSave)
 	authed.HandleFunc("POST /ipsec/{name}/{op}", s.ipsecOp)
+	authed.HandleFunc("GET /inspect", s.inspectPage)
+	authed.HandleFunc("POST /inspect/settings", s.inspectSettings)
+	authed.HandleFunc("POST /inspect/ca", s.inspectCA)
 	authed.HandleFunc("GET /captive", s.captiveAdmin)
 	authed.HandleFunc("POST /captive/settings", s.captiveSettings)
 	authed.HandleFunc("POST /captive/vouchers", s.captiveVouchers)

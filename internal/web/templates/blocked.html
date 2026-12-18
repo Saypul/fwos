@@ -19,7 +19,7 @@
     <p class="blocked-host">{{.Host}}</p>
     <p>{{.Reason}}</p>
     <dl class="blocked-facts">
-      <div><dt>Alamat</dt><dd>http://{{.Host}}{{.Path}}</dd></div>
+      <div><dt>Alamat</dt><dd>{{or .Scheme "http"}}://{{.Host}}{{.Path}}</dd></div>
       <div><dt>Waktu</dt><dd>{{.Time}}</dd></div>
       {{with .Hostname}}<div><dt>Firewall</dt><dd>{{.}}</dd></div>{{end}}
     </dl>
