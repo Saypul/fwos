@@ -32,7 +32,7 @@ Jika ada yang gagal, kirim: langkah ke berapa, foto/salinan layar, dan output pe
 
 Entri *Install Bentara OS, IP dari DHCP*: langkah 1.5 dilewati, IP dari DHCP dipakai.
 
-Entri *Install Bentara OS lewat VLAN (port trunk)* (NIC VM diberi tag di bridge VLAN-aware, atau port switch trunk): sebelum IP muncul pertanyaan **VLAN ID**; setelah reboot `ip -d link` menunjukkan `ens18.<id>` dengan IP tadi, panel bisa dibuka lewat VLAN itu, dan Jaringan → interface `mgmt` menampilkan VLAN tersebut. ⚠️ belum pernah diuji di VM.
+Entri menu biasa: pertanyaan *Apakah port switch ... memakai VLAN (port trunk)?* muncul di awal (jawab *Tidak* → instalasi seperti biasa tanpa VLAN). Jawab *Ya*, atau pilih entri *Install Bentara OS lewat VLAN (port trunk)* yang tidak menanyakannya lagi (NIC VM diberi tag di bridge VLAN-aware, atau port switch trunk): sebelum IP muncul pertanyaan **VLAN ID**; setelah reboot `ip -d link` menunjukkan `ens18.<id>` dengan IP tadi, panel bisa dibuka lewat VLAN itu, dan Jaringan → interface `mgmt` menampilkan VLAN tersebut. ⚠️ belum pernah diuji di VM.
 
 Setelah ISO offline terpasang: `apt-cache policy suricata` dan `cat /etc/apt/sources.list.d/debian.sources` → sumber online `deb.debian.org` sudah terisi untuk update nanti.
 

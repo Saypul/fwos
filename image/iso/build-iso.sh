@@ -94,6 +94,7 @@ grep -q '^d-i pkgsel/include string nftables' "$P/preseed.cfg" || { echo "packag
 install -m 0755 "$ROOT/bin/fwctl" "$P/fwos/fwctl"
 install -m 0755 "$HERE/install-target.sh" "$P/fwos/install-target.sh"
 install -m 0755 "$HERE/ask.sh" "$P/fwos/ask.sh"
+install -m 0755 "$HERE/vlan.sh" "$P/fwos/vlan.sh"
 install -m 0644 "$HERE/fwos.templates" "$P/fwos/fwos.templates"
 install -m 0644 "$HERE/packages.txt" "$P/fwos/packages.txt"
 install -m 0644 "$ROOT"/deploy/*.service "$P/fwos/deploy/"

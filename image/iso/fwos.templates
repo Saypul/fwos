@@ -22,3 +22,13 @@ Template: fwos/error
 Type: error
 Description: Isian tidak valid
  ${MSG}
+
+Template: fwos/use-vlan
+Type: boolean
+Default: false
+Description: Apakah port switch untuk perangkat ini memakai VLAN (port trunk)?
+ Pilih Ya bila kabel jaringan perangkat ini (atau NIC VM ini) terhubung ke
+ port trunk sehingga jaringan manajemen datang dengan tag VLAN. Setelah
+ memilih kartu jaringan, installer akan menanyakan VLAN ID-nya.
+ .
+ Pilih Tidak untuk port biasa (access/untagged). Bila ragu, pilih Tidak.
