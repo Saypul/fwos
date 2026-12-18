@@ -71,6 +71,8 @@ type Applier struct {
 	Self string
 	// Run executes a system command. Overridden in tests.
 	Run func(name string, args ...string) error
+	// MemMB reports the RAM in MB; nil reads /proc/meminfo (tests set it).
+	MemMB func() int
 
 	mu sync.Mutex
 }
@@ -190,8 +192,8 @@ func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string
 	if err != nil {
 		return err
 	}
-	if c.IDS.Enabled && a.Root == "/" {
-		if mb := MemTotalMB(); mb > 0 && mb < IDSMinMemMB {
+	if c.IDS.Enabled {
+		if mb := a.memMB(); mb > 0 && mb < IDSMinMemMB {
 			return fmt.Errorf("IDS tidak diaktifkan: RAM VM %d MB, Suricata dengan ET Open butuh ±650 MB (puncak ±900 MB) sehingga sistem bisa kehabisan memori. Naikkan RAM ke minimal 2 GB, atau matikan IDS", mb)
 		}
 	}
@@ -892,6 +894,18 @@ func (a *Applier) SetBGPPassword(addr, pw string) error {
 
 // IDSMinMemMB is the least RAM an apply turns Suricata on with.
 const IDSMinMemMB = 1500
+
+// memMB is the machine's RAM: MemMB when set (tests), else /proc/meminfo
+// on the real system and unknown (0) under a test root.
+func (a *Applier) memMB() int {
+	if a.MemMB != nil {
+		return a.MemMB()
+	}
+	if a.Root != "/" {
+		return 0
+	}
+	return MemTotalMB()
+}
 
 // MemTotalMB reads the machine's RAM (0 when unknown); replaced in tests.
 var MemTotalMB = func() int {

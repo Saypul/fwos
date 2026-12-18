@@ -349,10 +349,7 @@ func TestIPsecSecretsStayPrivate(t *testing.T) {
 // On a machine with too little RAM an apply refuses to start Suricata
 // before anything is changed.
 func TestApplyRefusesIDSOnLowMemory(t *testing.T) {
-	old := MemTotalMB
-	defer func() { MemTotalMB = old }()
-	MemTotalMB = func() int { return 967 }
-	a := &Applier{Root: "/", Run: func(string, ...string) error { t.Fatal("system touched"); return nil }}
+	a := &Applier{Root: t.TempDir(), MemMB: func() int { return 967 }, Run: func(string, ...string) error { t.Fatal("system touched"); return nil }}
 	c, err := config.Load("../../examples/config.yaml")
 	if err != nil {
 		t.Fatal(err)
