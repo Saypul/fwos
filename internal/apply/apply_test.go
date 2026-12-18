@@ -345,3 +345,20 @@ func TestIPsecSecretsStayPrivate(t *testing.T) {
 		t.Error("PSK in config.yaml")
 	}
 }
+
+// On a machine with too little RAM an apply refuses to start Suricata
+// before anything is changed.
+func TestApplyRefusesIDSOnLowMemory(t *testing.T) {
+	old := MemTotalMB
+	defer func() { MemTotalMB = old }()
+	MemTotalMB = func() int { return 967 }
+	a := &Applier{Root: "/", Run: func(string, ...string) error { t.Fatal("system touched"); return nil }}
+	c, err := config.Load("../../examples/config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.IDS.Enabled, c.IDS.Zones = true, []string{c.Interfaces[0].Zone}
+	if err := a.Apply(c, 0); err == nil || !strings.Contains(err.Error(), "RAM VM 967 MB") {
+		t.Fatalf("err = %v", err)
+	}
+}

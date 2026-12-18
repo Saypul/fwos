@@ -362,7 +362,7 @@ Menu **Jaringan → QoS** atau `qos:` di `config.yaml`. Memakai fitur kernel (tc
 
 ## Geo-IP
 
-Menu **Firewall → Geo-IP** atau `geoip:` di `config.yaml`: `zones` (sisi internet), `mode` (`block` atau `allow`), `countries` (kode ISO, mis. `CN`, `RU`), `outbound` (mode block: klien juga tidak bisa menghubungi negara itu), `allow` (pengecualian), `update_hours` (default 168). Data rentang IP per negara diunduh dari ipdeny.com (`geoip.source`/`source6` bisa diganti) dan disimpan, jadi unduhan yang gagal memakai salinan terakhir.
+Menu **Firewall → Geo-IP** atau `geoip:` di `config.yaml`: `zones` (sisi internet), `mode` (`block` atau `allow`), `countries` (kode ISO, mis. `CN`, `RU`), `outbound` (mode block: klien juga tidak bisa menghubungi negara itu), `allow` (pengecualian), `update_hours` (default 168). Data rentang IP per negara diunduh dari sumber yang dipilih di panel (*Sumber data negara*): **ipverse** (data RIR di GitHub, default untuk config baru), **ipdeny.com**, atau URL sendiri (`geoip.source`/`source6`, `%s` = kode negara huruf kecil; 404 berarti negara tanpa IPv6). Data disimpan, jadi unduhan yang gagal memakai salinan terakhir; status per negara di panel menampilkan galatnya (mis. sumber tidak terjangkau).
 
 Filter berlaku untuk **koneksi baru** setelah conntrack, sehingga balasan untuk koneksi yang dimulai klien LAN tidak terpengaruh, juga di mode `allow`. Jaringan sendiri, route internal, `management.allow` (kecuali `0.0.0.0/0`), gateway di zona itu dan `geoip.allow` tidak pernah diblokir. Pemetaan IP ke negara tidak sempurna (VPN, proxy, CDN). Di mode `allow`, koneksi masuk juga ditolak selama data negara belum terunduh.
 
@@ -510,7 +510,7 @@ ids:
     - group:emerging-exploit.rules
 ```
 
-**Kebutuhan:** Suricata 7.0.10 dengan ET Open (±54.000 rule aktif) terukur memakai ±650 MB RAM, memuncak ±900 MB saat rule dimuat ulang. Beri VM minimal 2 GB (nyaman 3 GB). Halaman IDS memberi peringatan bila RAM di bawah 2 GB. Start awal butuh ±35 detik; selama itu trafik tetap lewat (fail-open).
+**Kebutuhan:** Suricata 7.0.10 dengan ET Open (±54.000 rule aktif) terukur memakai ±650 MB RAM, memuncak ±900 MB saat rule dimuat ulang. Beri VM minimal 2 GB (nyaman 3 GB). Halaman IDS memberi peringatan bila RAM di bawah 2 GB, dan Terapkan menolak menyalakan IDS bila RAM di bawah 1,5 GB (sistem bisa kehabisan memori). Start awal butuh ±35 detik; selama itu trafik tetap lewat (fail-open).
 
 Cara kerja dan pengaman:
 - Mode IPS memakai antrean **fail-open** (`queue flags bypass` + `nfq.fail-open`): bila Suricata mati, sedang restart, atau kewalahan, trafik tetap lewat tanpa pemeriksaan, bukan internet putus.

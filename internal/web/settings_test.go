@@ -69,6 +69,12 @@ func TestSettingsForms(t *testing.T) {
 		t.Error("feed not deleted")
 	}
 
+	// Enabled without tunnel addresses and with a port-less endpoint: a
+	// free /24 and the listen port are filled in.
+	page = post("/wireguard/settings", url.Values{"enabled": {"on"}, "listen_zones": {"core"}, "endpoint": {"203.0.113.10"}})
+	if g := cand().WireGuard; !g.Enabled || g.Endpoint != "203.0.113.10:51820" || len(g.Addresses) != 1 || !strings.Contains(page, "diisi otomatis: "+g.Addresses[0]) {
+		t.Errorf("wireguard defaults = %+v", g)
+	}
 	post("/wireguard/settings", url.Values{"enabled": {"on"}, "listen_zones": {"core"}, "addresses": {"10.99.0.1/24"},
 		"endpoint": {"203.0.113.10:51820"}, "allow_management": {"on"}})
 	if g := cand().WireGuard; !g.Enabled || g.Endpoint != "203.0.113.10:51820" || !slices.Equal(g.ListenZones, []string{"core"}) || g.ListenPort != 51820 {

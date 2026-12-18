@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -188,6 +189,11 @@ func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string
 	files, err := render.All(c, sec)
 	if err != nil {
 		return err
+	}
+	if c.IDS.Enabled && a.Root == "/" {
+		if mb := MemTotalMB(); mb > 0 && mb < IDSMinMemMB {
+			return fmt.Errorf("IDS tidak diaktifkan: RAM VM %d MB, Suricata dengan ET Open butuh ±650 MB (puncak ±900 MB) sehingga sistem bisa kehabisan memori. Naikkan RAM ke minimal 2 GB, atau matikan IDS", mb)
+		}
 	}
 
 	tmp, err := os.CreateTemp("", "fwos-*.nft")
@@ -882,4 +888,22 @@ func (a *Applier) SetBGPPassword(addr, pw string) error {
 		return err
 	}
 	return writeFile(a.p(BGPPasswordFile), b)
+}
+
+// IDSMinMemMB is the least RAM an apply turns Suricata on with.
+const IDSMinMemMB = 1500
+
+// MemTotalMB reads the machine's RAM (0 when unknown); replaced in tests.
+var MemTotalMB = func() int {
+	b, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(line); len(f) >= 2 && f[0] == "MemTotal:" {
+			kb, _ := strconv.Atoi(f[1])
+			return kb / 1024
+		}
+	}
+	return 0
 }

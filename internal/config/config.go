@@ -420,7 +420,8 @@ type GeoIP struct {
 	Allow       []string `yaml:"allow,omitempty"`
 	UpdateHours int      `yaml:"update_hours,omitempty"`
 	// Source and Source6 are URL patterns with %s for the lower-case
-	// country code (ipdeny.com aggregated zone files by default).
+	// country code (ipverse's RIR data on GitHub by default, see
+	// GeoIPSources).
 	Source  string `yaml:"source,omitempty"`
 	Source6 string `yaml:"source6,omitempty"`
 }
@@ -970,10 +971,10 @@ func (c *Config) ApplyDefaults() {
 		g.UpdateHours = 168
 	}
 	if g.Source == "" {
-		g.Source = "https://www.ipdeny.com/ipblocks/data/aggregated/%s-aggregated.zone"
+		g.Source = GeoIPSources["ipverse"][0]
 	}
 	if g.Source6 == "" {
-		g.Source6 = "https://www.ipdeny.com/ipv6/ipaddresses/aggregated/%s-aggregated.zone"
+		g.Source6 = GeoIPSources["ipverse"][1]
 	}
 	for i, cc := range g.Countries {
 		g.Countries[i] = strings.ToUpper(strings.TrimSpace(cc))
@@ -2929,4 +2930,23 @@ func (c *Config) validateApps(add func(string, ...any), zones map[string]bool) {
 			add("%s: from/to must both be HH:MM and differ", where)
 		}
 	}
+}
+
+// GeoIPSources are known country lists (IPv4, IPv6 URL patterns). ipverse
+// is on GitHub, which the firewall reaches anyway for its updates.
+var GeoIPSources = map[string][2]string{
+	"ipverse": {"https://raw.githubusercontent.com/ipverse/rir-ip/master/country/%s/ipv4-aggregated.txt",
+		"https://raw.githubusercontent.com/ipverse/rir-ip/master/country/%s/ipv6-aggregated.txt"},
+	"ipdeny": {"https://www.ipdeny.com/ipblocks/data/aggregated/%s-aggregated.zone",
+		"https://www.ipdeny.com/ipv6/ipaddresses/aggregated/%s-aggregated.zone"},
+}
+
+// SourceName is the GeoIPSources key of the configured URLs, or "custom".
+func (g GeoIP) SourceName() string {
+	for name, s := range GeoIPSources {
+		if s[0] == g.Source && s[1] == g.Source6 {
+			return name
+		}
+	}
+	return "custom"
 }

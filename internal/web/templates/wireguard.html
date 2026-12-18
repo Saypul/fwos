@@ -105,8 +105,8 @@ save</pre>
       {{$lz := .ListenZones}}{{$vz := .Zone}}{{range $.Cfg.Zones}}{{if ne . $vz}}<label class="check"><input type="checkbox" name="listen_zones" value="{{.}}" {{if has $lz .}}checked{{end}}> {{.}}</label>{{end}}{{end}}
     </fieldset>
     <label>Port UDP<input name="listen_port" type="number" min="1" max="65535" value="{{.ListenPort}}"></label>
-    <label>Alamat tunnel server <small class="muted">CIDR</small><input name="addresses" value="{{join .Addresses ", "}}" placeholder="10.99.0.1/24"></label>
-    <label>Endpoint publik <small class="muted">IP/host publik:port, dipakai di config klien</small><input name="endpoint" value="{{.Endpoint}}" placeholder="203.0.113.10:51820"></label>
+    <label>Alamat tunnel server <small class="muted">CIDR; kosong = dipilih otomatis</small><input name="addresses" value="{{join .Addresses ", "}}" placeholder="10.97.0.1/24"></label>
+    <label>Endpoint publik <small class="muted">IP/host publik klien menuju firewall; port boleh dihilangkan</small><input name="endpoint" value="{{.Endpoint}}" placeholder="203.0.113.10"></label>
     <label>MTU <small class="muted">kosong = otomatis</small><input name="mtu" type="number" min="0" value="{{if .MTU}}{{.MTU}}{{end}}"></label>
     <label>DNS untuk klien <small class="muted">opsional</small><input name="client_dns" value="{{join .ClientDNS ", "}}"></label>
     <label>Jaringan yang dirutekan klien <small class="muted">opsional, default: jaringan internal</small><input name="client_allowed_ips" value="{{join .ClientAllowedIPs ", "}}"></label>

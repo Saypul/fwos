@@ -48,11 +48,16 @@
       <label class="check"><input type="checkbox" name="outbound" {{if .Outbound}}checked{{end}}> Blokir juga klien yang menghubungi negara terpilih (mode blokir)</label>
       <label>Perbarui data tiap (jam)<input name="update_hours" type="number" min="1" max="720" value="{{.UpdateHours}}"></label>
       <label class="wide">Pengecualian <small class="muted">IP/CIDR/objek yang tidak pernah diblokir, mis. kantor cabang di luar negeri</small><input name="allow" value="{{join .Allow ", "}}"></label>
+      {{$src := .SourceName}}
+      <label>Sumber data negara
+        <select name="source"><option value="ipverse" {{if eq $src "ipverse"}}selected{{end}}>ipverse (GitHub, data RIR)</option><option value="ipdeny" {{if eq $src "ipdeny"}}selected{{end}}>ipdeny.com</option><option value="custom" {{if eq $src "custom"}}selected{{end}}>URL sendiri</option></select></label>
+      <label>URL IPv4 <small class="muted">hanya untuk URL sendiri; %s = kode negara huruf kecil</small><input name="source_v4" value="{{.Source}}"></label>
+      <label>URL IPv6 <small class="muted">404 = negara tanpa IPv6</small><input name="source_v6" value="{{.Source6}}"></label>
     </div>
     <div class="row"><button>Simpan</button></div>
   </form>
   {{end}}
 </section>
 <datalist id="countries">{{range $d.Countries}}<option value="{{.Code}}">{{.Name}}</option>{{end}}</datalist>
-<p class="muted small">Data negara dari ipdeny.com (alamat sumber bisa diganti di <code>geoip.source</code>). Pemetaan IP ke negara tidak sempurna: VPN, proxy dan CDN bisa membuat sebuah alamat tampak dari negara lain. Mode <i>hanya izinkan</i> juga menolak koneksi masuk (mis. WireGuard dari luar negeri) selama data negara belum terunduh.</p>
+<p class="muted small">Data negara diunduh dari sumber yang dipilih di Pengaturan; bila status negara <i>gagal</i>, coba sumber lain lalu klik Perbarui sekarang. Pemetaan IP ke negara tidak sempurna: VPN, proxy dan CDN bisa membuat sebuah alamat tampak dari negara lain. Mode <i>hanya izinkan</i> juga menolak koneksi masuk (mis. WireGuard dari luar negeri) selama data negara belum terunduh.</p>
 {{end}}

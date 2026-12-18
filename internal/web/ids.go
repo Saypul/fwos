@@ -4,11 +4,10 @@ import (
 	"context"
 	"log"
 	"net/http"
-	"os"
 	"strconv"
-	"strings"
 	"time"
 
+	"fwos/internal/apply"
 	"fwos/internal/config"
 	"fwos/internal/ids"
 )
@@ -30,21 +29,6 @@ func (s *Server) idsLoop() {
 	}
 }
 
-// memTotalMB reads the VM's RAM; Suricata with ET Open uses ~650 MB, ~900 MB peak during a rule reload (measured, 7.0.10).
-func memTotalMB() int {
-	b, err := os.ReadFile("/proc/meminfo")
-	if err != nil {
-		return 0
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if f := strings.Fields(line); len(f) >= 2 && f[0] == "MemTotal:" {
-			kb, _ := strconv.Atoi(f[1])
-			return kb / 1024
-		}
-	}
-	return 0
-}
-
 func (s *Server) idsPage(w http.ResponseWriter, r *http.Request) {
 	cand, err := s.load()
 	if err != nil {
@@ -56,9 +40,9 @@ func (s *Server) idsPage(w http.ResponseWriter, r *http.Request) {
 	if running != nil {
 		cfg = running.IDS
 	}
-	mem := memTotalMB()
+	mem := apply.MemTotalMB()
 	s.render(w, r, "ids", cand, map[string]any{
-		"IDS": cfg, "Status": s.ids.Status(r.Context()), "MemMB": mem, "LowMem": mem > 0 && mem < 1900,
+		"IDS": cfg, "Status": s.ids.Status(r.Context()), "MemMB": mem, "LowMem": mem > 0 && mem < 1900, "TooLittle": mem > 0 && mem < apply.IDSMinMemMB,
 		"Blocked": ruleCounters()["ips"],
 	})
 }

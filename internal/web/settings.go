@@ -3,6 +3,7 @@ package web
 import (
 	"fmt"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -125,14 +126,14 @@ func (s *Server) feedOp(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) wireguardSettings(w http.ResponseWriter, r *http.Request) {
-	s.mutate(w, r, "/wireguard", func(c *config.Config) error {
+	s.mutateMsg(w, r, "/wireguard", func(c *config.Config) (string, error) {
 		g := &c.WireGuard
 		var err error
 		if g.ListenPort, err = formInt(r, "listen_port", g.ListenPort); err != nil {
-			return err
+			return "", err
 		}
 		if g.MTU, err = formInt(r, "mtu", g.MTU); err != nil {
-			return err
+			return "", err
 		}
 		g.Enabled = checked(r, "enabled")
 		g.ListenZones = formZones(r, "listen_zones")
@@ -141,8 +142,54 @@ func (s *Server) wireguardSettings(w http.ResponseWriter, r *http.Request) {
 		g.ClientDNS = fields(r.PostFormValue("client_dns"))
 		g.ClientAllowedIPs = fields(r.PostFormValue("client_allowed_ips"))
 		g.AllowManagement = checked(r, "allow_management")
-		return nil
+		// The endpoint's port is the listen port unless one is given.
+		if g.Endpoint != "" && !strings.Contains(strings.TrimPrefix(g.Endpoint, "["), ":") {
+			g.Endpoint += ":" + strconv.Itoa(g.ListenPort)
+		}
+		if g.Enabled && len(g.Addresses) == 0 {
+			p, ok := freeTunnelNet(c)
+			if !ok {
+				return "", fmt.Errorf("isi alamat tunnel server (CIDR, mis. 10.97.0.1/24)")
+			}
+			g.Addresses = []string{p.String()}
+			return "Alamat tunnel diisi otomatis: " + p.String() + ".", nil
+		}
+		return "", nil
 	})
+}
+
+// freeTunnelNet picks a /24 for a VPN's own addresses (the server's
+// address in it) that overlaps no interface, route or other VPN network.
+func freeTunnelNet(c *config.Config) (netip.Prefix, bool) {
+	var used []netip.Prefix
+	add := func(s string) {
+		if p, err := netip.ParsePrefix(s); err == nil {
+			used = append(used, p.Masked())
+		}
+	}
+	for _, i := range c.Interfaces {
+		for _, a := range i.Addresses {
+			add(a)
+		}
+	}
+	for _, rt := range c.Routes {
+		if p, err := netip.ParsePrefix(rt.To); err == nil && p.Bits() > 0 {
+			used = append(used, p.Masked())
+		}
+	}
+	add(c.OpenVPN.Network)
+	for _, t := range c.IPsec.Tunnels {
+		for _, s := range append(append([]string{}, t.LocalSubnets...), t.RemoteSubnets...) {
+			add(s)
+		}
+	}
+	for third := 97; third > 60; third-- {
+		p := netip.MustParsePrefix(fmt.Sprintf("10.%d.0.0/24", third))
+		if !slices.ContainsFunc(used, p.Overlaps) {
+			return netip.PrefixFrom(p.Addr().Next(), 24), true
+		}
+	}
+	return netip.Prefix{}, false
 }
 
 func (s *Server) idsSettings(w http.ResponseWriter, r *http.Request) {

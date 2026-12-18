@@ -18,7 +18,7 @@
 </div>
 {{else}}
 
-{{if $d.LowMem}}<p class="flash warn">RAM VM hanya {{$d.MemMB}} MB. Suricata dengan ET Open memakai ±650 MB dan memuncak ±900 MB saat update rule; naikkan RAM VM ke minimal 2 GB agar tidak kehabisan memori.</p>{{end}}
+{{if $d.TooLittle}}<p class="flash err">RAM VM hanya {{$d.MemMB}} MB: Terapkan akan menolak menyalakan IDS sampai RAM minimal 1,5 GB (disarankan 2 GB), agar firewall tidak kehabisan memori.</p>{{else if $d.LowMem}}<p class="flash warn">RAM VM hanya {{$d.MemMB}} MB. Suricata dengan ET Open memakai ±650 MB dan memuncak ±900 MB saat update rule; naikkan RAM VM ke minimal 2 GB agar tidak kehabisan memori.</p>{{end}}
 {{with $d.Status.LastError}}<pre class="flash err">Update rule terakhir gagal: {{.}}</pre>{{end}}
 
 <div class="stats">

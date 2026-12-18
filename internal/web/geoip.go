@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"net/netip"
@@ -79,6 +80,17 @@ func (s *Server) geoSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		g.Allow = fields(r.PostFormValue("allow"))
+		switch src := r.PostFormValue("source"); src {
+		case "":
+		case "custom":
+			g.Source, g.Source6 = strings.TrimSpace(r.PostFormValue("source_v4")), strings.TrimSpace(r.PostFormValue("source_v6"))
+		default:
+			s, ok := config.GeoIPSources[src]
+			if !ok {
+				return fmt.Errorf("sumber data %q tidak dikenal", src)
+			}
+			g.Source, g.Source6 = s[0], s[1]
+		}
 		return nil
 	})
 }
