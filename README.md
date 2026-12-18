@@ -426,6 +426,10 @@ Pre-shared key diisi di panel (disimpan di `/etc/fwos/ipsec-psk.json`, 0600, buk
 
 Menu **Layanan → SNMP** atau `snmp:` (`zones`, `allow`, `location`, `contact`, `v3_user`, `trap_host`). Agen net-snmp (`fwos-snmpd`) hanya-baca, menjawab di interface zona terpilih dan hanya untuk sumber di `allow` (wajib, tidak boleh `/0`). Community v2c dan password SNMPv3 (authPriv, SHA + AES) disimpan di `/etc/fwos/snmp-secret.json` (0600), tidak di `config.yaml`, dan langsung dimuat ulang saat diganti. `trap_host` menerima trap v2c: coldStart, linkDown/linkUp per interface, dan authenticationFailure. Data yang tersedia: IF-MIB (trafik/status interface), HOST-RESOURCES (CPU, memori, disk), UCD (load). Zabbix: template *Linux by SNMP*.
 
+## Manajemen terpusat (Perangkat)
+
+Menu **Sistem → Perangkat** (admin) memantau firewall Bentara OS lain lewat REST API-nya. Di tiap perangkat buat token API (Pengguna → Token API: `viewer` untuk memantau, `operator` untuk aksi; batasi ke alamat firewall pusat), lalu tambahkan dengan nama, alamat `https://host:8443` dan token. Sertifikat yang ditunjukkan saat pertama terhubung dipin (SHA-256); bila berubah, perangkat ditolak sampai dipin ulang. Setiap menit: online/offline, versi dan update tersedia, uptime, CPU/memori, interface, gateway WAN yang down, status HA, perubahan yang belum diterapkan/menunggu konfirmasi, dan kejadian terakhir; perangkat yang tidak bisa dihubungi atau kembali online dikirim lewat notifikasi. Aksi: blokir alamat di semua perangkat sekaligus, unduh `config.yaml` yang berjalan dari tiap perangkat, buka panelnya. Daftar dan token disimpan di `/etc/fwos/fleet.json` (0600, ikut backup terenkripsi).
+
 ## Update paket Debian
 
 **Sistem → Update → Paket sistem** menampilkan paket Debian yang bisa di-update (update keamanan ditandai), dicek otomatis setiap hari dengan notifikasi bila ada update keamanan baru atau firewall perlu reboot. Tombol **Pasang update keamanan** (`unattended-upgrade`) atau **Pasang semua** berjalan di latar belakang; ada tombol **Reboot**. `system.auto_security_updates: true` memasang update keamanan otomatis setiap hari (`/etc/apt/apt.conf.d/52fwos-auto-upgrades`); firewall tidak pernah reboot sendiri.
@@ -437,7 +441,7 @@ Menu **Firewall → Kontrol aplikasi** atau `apps:`. Aturan memilih zona, aplika
 ```yaml
 apps:
   rules:
-    - { name: jam-kerja, zones: [lan], apps: [tiktok, youtube, games, doh], days: [mon, tue, wed, thu, fri], from: "08:00", to: "17:00" }
+    - { name: jam-kerja, zones: [lan], apps: [tiktok, youtube, mobilelegends, doh], days: [mon, tue, wed, thu, fri], from: "08:00", to: "17:00" }
   custom:
     - { id: judi-x, name: Judi X, domains: [judi-x.example] }
 ```
@@ -624,6 +628,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] Manajemen terpusat banyak firewall
 - [x] Kontrol aplikasi per zona dengan jadwal
 - [x] Routing dinamis OSPF dan BGP (FRR)
 - [x] RADIUS untuk login panel dan captive portal

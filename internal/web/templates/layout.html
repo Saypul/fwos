@@ -69,7 +69,8 @@
       <summary class="group">Sistem<svg class="chev" aria-hidden="true"><use href="/static/icons.svg#chev"/></svg></summary>
       <a href="/apply"{{if eq .Page "apply"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#changes"/></svg><span>Perubahan</span>{{if .Dirty}}<span class="count">baru</span>{{end}}</a>
       <a href="/config"{{if eq .Page "config"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#config"/></svg><span>config.yaml</span></a>
-      {{if eq .Role "admin"}}<a href="/users"{{if eq .Page "users"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#users"/></svg><span>Pengguna</span></a>{{end}}
+      {{if eq .Role "admin"}}<a href="/fleet"{{if eq .Page "fleet"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#server"/></svg><span>Perangkat</span></a>{{end}}
+    {{if eq .Role "admin"}}<a href="/users"{{if eq .Page "users"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#users"/></svg><span>Pengguna</span></a>{{end}}
       {{if eq .Role "admin"}}<a href="/backup"{{if eq .Page "backup"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#backup"/></svg><span>Backup &amp; riwayat</span></a>{{end}}
       {{if eq .Role "admin"}}<a href="/notify"{{if eq .Page "notify"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#notify"/></svg><span>Notifikasi &amp; log</span></a>{{end}}
       {{if eq .Role "admin"}}<a href="/system"{{if eq .Page "system"}} class="on" aria-current="page"{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#update"/></svg><span>Update</span>{{if .Update}}<span class="count">1</span>{{end}}</a>{{end}}

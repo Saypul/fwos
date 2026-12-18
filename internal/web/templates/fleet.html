@@ -1,0 +1,68 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}{{$st := $d.Status}}
+<div class="page-head">
+  <div>
+    <h1>Perangkat</h1>
+    <p class="muted">Pantau dan kelola firewall {{brand}} lain dari sini lewat REST API-nya. Status diperbarui setiap menit; perangkat yang tidak bisa dihubungi dikabarkan lewat notifikasi.</p>
+  </div>
+</div>
+{{if $d.Devices}}
+<div class="kpis">
+  <div class="kpi"><span class="kpi-label">Perangkat</span><b class="kpi-value">{{len $d.Devices}}</b><span class="kpi-note">selain firewall ini</span></div>
+  <div class="kpi"><span class="kpi-label">Online</span><b class="kpi-value {{if lt $d.Online (len $d.Devices)}}bad{{end}}">{{$d.Online}}</b><span class="kpi-note">dari {{len $d.Devices}}</span></div>
+  <div class="kpi"><span class="kpi-label">Perlu perhatian</span><b class="kpi-value {{if $d.Attention}}bad{{end}}">{{$d.Attention}}</b><span class="kpi-note">offline, WAN down, menunggu konfirmasi</span></div>
+  <div class="kpi"><span class="kpi-label">Update tersedia</span><b class="kpi-value">{{$d.Updates}}</b><span class="kpi-note">pasang dari panel masing-masing</span></div>
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Status</h2></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Perangkat</th><th>Status</th><th>Versi</th><th class="num">CPU</th><th class="num">Memori</th><th>Interface</th><th>WAN</th><th>HA</th><th>Kejadian terakhir</th><th></th></tr></thead>
+  <tbody>{{range $d.Devices}}{{$x := index $st .Name}}
+  <tr>
+    <td><b>{{.Name}}</b>{{with $x.Hostname}} <small class="muted">{{.}}</small>{{end}}<br><a class="small" href="{{.URL}}" target="_blank" rel="noopener">{{.URL}}</a></td>
+    <td>{{if $x.Online}}<span class="pill ok">online</span>{{else if $x.Checked.IsZero}}<span class="tag">belum dicek</span>{{else}}<span class="pill bad" title="{{$x.Error}}">offline</span>{{end}}
+      {{if not $x.Since.IsZero}}<br><small class="muted">sejak {{when $x.Since}}</small>{{end}}
+      {{if and (not $x.Online) $x.Error}}<br><small class="badge-err">{{$x.Error}}</small>{{end}}</td>
+    <td>{{$x.Version}}{{with $x.Uptime}}<br><small class="muted">naik {{.}}</small>{{end}}{{with $x.Update}}<br><span class="pill warn">{{.}} tersedia</span>{{end}}</td>
+    <td class="num">{{if $x.Online}}{{printf "%.0f" $x.Load}}%{{else}}-{{end}}</td>
+    <td class="num">{{if $x.Online}}{{printf "%.0f" $x.Memory}}%{{else}}-{{end}}</td>
+    <td>{{if $x.Online}}{{$x.IfUp}}/{{$x.IfTotal}} up{{end}}</td>
+    <td>{{with $x.WANRoute}}{{.}}{{end}}{{with $x.WANDown}}<br><span class="pill bad">down: {{join . ", "}}</span>{{end}}</td>
+    <td>{{with $x.HAState}}<span class="tag">{{.}}</span>{{end}}</td>
+    <td class="small">{{if $x.Pending}}<span class="pill warn">menunggu konfirmasi</span><br>{{else if $x.Dirty}}<span class="tag">ada perubahan belum diterapkan</span><br>{{end}}{{$x.LastEvent}}</td>
+    <td class="ops">
+      <form method="post" action="/fleet/{{.Name}}/config"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost" title="Unduh config.yaml yang berjalan">Config</button></form>
+      {{if and (not $x.Online) (eq $x.Error "sertifikat perangkat berubah sejak dipin")}}<form method="post" action="/fleet/{{.Name}}/repin" data-confirm="Percayai sertifikat baru {{.Name}}? Lakukan hanya jika Anda tahu sertifikatnya memang diganti."><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">Pin ulang</button></form>{{end}}
+      <form method="post" action="/fleet/{{.Name}}/delete" data-confirm="Hapus {{.Name}} dari daftar?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>
+    </td>
+  </tr>{{end}}</tbody></table></div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Blokir alamat di semua perangkat</h2></div>
+  <form class="form panel-body" method="post" action="/fleet/block"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <label>Alamat / subnet<input name="addr" required placeholder="203.0.113.9"></label>
+      <label>Durasi<select name="duration"><option value="1h">1 jam</option><option value="24h" selected>24 jam</option><option value="168h">7 hari</option><option value="0">permanen</option></select></label>
+      <label class="wide">Catatan<input name="comment" placeholder="serangan brute force dari ..."></label>
+    </div>
+    <div class="row"><label class="check"><input type="checkbox" name="local" checked> Blokir juga di firewall ini</label><button>Blokir di semua</button></div>
+    <p class="muted small">Token perangkat harus ber-role operator atau admin.</p>
+  </form>
+</section>
+{{end}}
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Tambah perangkat</h2></div>
+  <form class="form panel-body" method="post" action="/fleet"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <label>Nama<input name="name" required pattern="[A-Za-z0-9_\-]{1,40}" placeholder="cabang-surabaya"></label>
+      <label>Alamat panel<input name="url" required placeholder="https://10.20.0.1:8443"></label>
+      <label class="wide">Token API <small class="muted">buat di perangkat itu: Pengguna → Token API (viewer untuk memantau, operator untuk aksi)</small><input name="token" type="password" required autocomplete="off" placeholder="bnt_..."></label>
+    </div>
+    <div class="row"><button>Hubungkan</button></div>
+    <p class="muted small">Sertifikat yang ditunjukkan perangkat saat pertama terhubung dipin; jika nanti berubah (mis. serangan penyadapan), koneksi ditolak sampai Anda mengonfirmasi. Alamat firewall ini juga harus diizinkan di daftar izin token tersebut.</p>
+  </form>
+</section>
+{{end}}

@@ -30,6 +30,7 @@ import (
 	"fwos/internal/captive"
 	"fwos/internal/config"
 	"fwos/internal/dnsfilter"
+	"fwos/internal/fleet"
 	"fwos/internal/geoip"
 	"fwos/internal/hasync"
 	"fwos/internal/ids"
@@ -73,6 +74,7 @@ type Server struct {
 	captive    *captive.Manager
 	urls       urlLog
 	os         osState
+	fleet      *fleet.Manager
 	osRun      osupdate.Runner // tests
 
 	traffic *sampler
@@ -104,6 +106,7 @@ func New(a *apply.Applier) (*Server, error) {
 	s.kernelLog = journalSince
 	s.geo = geoip.New(filepath.Join(a.StateDir(), "geoip"), filepath.Join(a.StateDir(), "blocklist"))
 	s.wan = wan.New(func() (*config.Config, error) { return config.Load(a.RunningPath()) }, wan.StatePath)
+	s.fleet = fleet.New(filepath.Join(a.StateDir(), "fleet.json"))
 	s.wan.OnEvent = func(level, text string) { s.emit("wan", level, "", text, "") }
 	funcs := template.FuncMap{
 		"brand": func() string { return Brand },
@@ -176,6 +179,7 @@ func (s *Server) ListenAndServe() error {
 	go s.serveCaptive()
 	go s.serveInspect()
 	go s.osLoop()
+	go s.fleetLoop()
 	go s.captiveLoop()
 	go s.wanLoop()
 	go s.ensurePackages()
@@ -309,6 +313,10 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /ipsec", s.ipsecPage)
 	authed.HandleFunc("POST /ipsec/save", s.ipsecSave)
 	authed.HandleFunc("POST /ipsec/{name}/{op}", s.ipsecOp)
+	authed.HandleFunc("GET /fleet", s.fleetPage)
+	authed.HandleFunc("POST /fleet", s.fleetAdd)
+	authed.HandleFunc("POST /fleet/block", s.fleetBlock)
+	authed.HandleFunc("POST /fleet/{name}/{op}", s.fleetOp)
 	authed.HandleFunc("GET /snmp", s.snmpPage)
 	authed.HandleFunc("POST /snmp", s.snmpSave)
 	authed.HandleFunc("GET /apps", s.appsPage)

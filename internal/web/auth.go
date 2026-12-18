@@ -249,7 +249,7 @@ func (a *auth) dropSessions(user string, keep *session) {
 
 // adminOnly are the areas only admins may open: accounts, backups (they
 // hold every secret), updates and the notification secrets.
-var adminOnly = []string{"/users", "/backup", "/system", "/notify"}
+var adminOnly = []string{"/users", "/backup", "/system", "/notify", "/fleet"}
 
 // allowed reports whether role may make the request.
 func allowed(role, method, path string) bool {
