@@ -111,7 +111,21 @@ body.app { display: grid; grid-template-columns: 236px minmax(0, 1fr); grid-temp
 
 .side { grid-area: side; position: sticky; top: 56px; height: calc(100vh - 56px); overflow-y: auto; background: var(--surface); border-right: 1px solid var(--line); }
 .side nav { display: flex; flex-direction: column; padding: 8px 0 24px; }
-.side .group { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 14px 20px 4px; }
+.side .group { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 12px 14px 4px 20px; margin: 0 6px 0 0; display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; user-select: none; border-radius: 0 6px 6px 0; }
+.side .group::-webkit-details-marker { display: none; }
+.side .group:hover { color: var(--text-2); }
+.side .group:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.side .group .chev { display: block; flex: none; overflow: visible; transform-origin: 50% 50%; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; transition: transform .15s ease; }
+.side .nav-grp:not([open]) .chev { transform: rotate(-90deg); }
+.side .nav-grp { display: flex; flex-direction: column; }
+.side .nav-grp > a { display: flex; }
+.nav-find { position: relative; margin: 4px 10px 2px; }
+.nav-find .i { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; color: var(--muted); pointer-events: none; }
+.nav-find input { width: 100%; padding: 6px 10px 6px 30px; font-size: 13px; }
+.side nav.finding .nav-grp:not(.hit), .side nav.finding a.miss { display: none; }
+.side nav.finding .chev { visibility: hidden; }
+.nav-none { padding: 10px 20px; font-size: 13px; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .side .group .chev { transition: none; } }
 .side nav a { position: relative; display: flex; align-items: center; gap: 11px; margin: 1px 10px; padding: 5px 10px; border-radius: 6px; color: var(--text-2); text-decoration: none; }
 .side nav a .i { color: var(--muted); }
 .side nav a:hover { background: var(--hover); color: var(--text); }

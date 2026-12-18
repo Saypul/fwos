@@ -41,7 +41,7 @@ func TestDDoSPanel(t *testing.T) {
 	}
 
 	page = body(t)(cl.Get(ts.URL + "/ddos"))
-	for _, want := range []string{"Aktif di zona core", `<span class="group">Firewall</span>`, `href="/ddos" class="on"`} {
+	for _, want := range []string{"Aktif di zona core", `<summary class="group">Firewall`, `href="/ddos" class="on"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("ddos page lacks %q", want)
 		}

@@ -62,3 +62,64 @@ if (menuBtn) {
     menuBtn.setAttribute("aria-expanded", open);
   });
 }
+
+// Sidebar: groups fold and stay folded (the current page's group is
+// always open); "Cari menu" filters the links.
+(() => {
+  const nav = document.querySelector(".side nav");
+  if (!nav) return;
+  const groups = [...nav.querySelectorAll(".nav-grp")];
+  let closed = [];
+  try { closed = JSON.parse(localStorage.getItem("fwos-nav-closed") || "[]"); } catch {}
+  groups.forEach((g) => {
+    if (closed.includes(g.dataset.grp) && !g.querySelector("a.on")) g.open = false;
+    g.addEventListener("toggle", () => {
+      if (nav.classList.contains("finding")) return;
+      const now = groups.filter((x) => !x.open).map((x) => x.dataset.grp);
+      try { localStorage.setItem("fwos-nav-closed", JSON.stringify(now)); } catch {}
+    });
+  });
+  const find = document.getElementById("nav-find");
+  const none = document.createElement("p");
+  none.className = "nav-none";
+  none.textContent = "Tidak ada menu yang cocok.";
+  none.hidden = true;
+  nav.append(none);
+  let saved = null;
+  find.addEventListener("input", () => {
+    const q = find.value.trim().toLowerCase();
+    if (q && !saved) saved = groups.map((g) => g.open);
+    nav.classList.toggle("finding", !!q);
+    let any = false;
+    groups.forEach((g, i) => {
+      let hit = false;
+      g.querySelectorAll("a").forEach((a) => {
+        const m = !q || a.textContent.toLowerCase().includes(q) || g.dataset.grp.includes(q);
+        a.classList.toggle("miss", !m);
+        hit ||= m;
+      });
+      g.classList.toggle("hit", hit);
+      any ||= hit;
+      if (q) g.open = true;
+      else if (saved) g.open = saved[i];
+    });
+    if (!q) saved = null;
+    none.hidden = any;
+  });
+  find.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      const a = nav.querySelector(".nav-grp.hit a:not(.miss)");
+      if (a) location.href = a.href;
+    } else if (e.key === "Escape") {
+      find.value = "";
+      find.dispatchEvent(new Event("input"));
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
+      e.preventDefault();
+      document.body.classList.add("menu-open");
+      find.focus();
+    }
+  });
+})();

@@ -57,7 +57,7 @@ func TestServicesPanel(t *testing.T) {
 	os.MkdirAll(filepath.Dir(filepath.Join(a.Root, render.DHCPLeases)), 0o755)
 	os.WriteFile(filepath.Join(a.Root, render.DHCPLeases), []byte("1893456000 aa:bb:cc:dd:ee:09 10.255.1.120 laptop-budi 01:aa\n1893456000 aa:bb:cc:dd:ee:01 10.255.1.10 printer *\n"), 0o644)
 	page = body(t)(cl.Get(ts.URL + "/dhcp"))
-	for _, want := range []string{"laptop-budi", "Jadikan reservasi", "reservasi", "10.255.1.100 – 10.255.1.150", `<span class="group">Layanan</span>`} {
+	for _, want := range []string{"laptop-budi", "Jadikan reservasi", "reservasi", "10.255.1.100 – 10.255.1.150", `<summary class="group">Layanan`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("dhcp page lacks %q", want)
 		}
