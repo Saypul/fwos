@@ -44,7 +44,26 @@ type Config struct {
 	HA         HA          `yaml:"ha,omitempty"`
 	IPsec      IPsec       `yaml:"ipsec,omitempty"`
 	OpenVPN    OpenVPN     `yaml:"openvpn,omitempty"`
+	Captive    Captive     `yaml:"captive,omitempty"`
 }
+
+// Captive puts the clients of Zones behind a login page: until a device
+// signs in (accepting the terms, with the shared password or a voucher)
+// its web requests go to the portal and everything else is dropped.
+type Captive struct {
+	Zones    []string `yaml:"zones,omitempty"` // empty = off
+	Mode     string   `yaml:"mode,omitempty"`  // click | password | voucher
+	Minutes  int      `yaml:"minutes,omitempty"`
+	Title    string   `yaml:"title,omitempty"`
+	Message  string   `yaml:"message,omitempty"`
+	Allow    []string `yaml:"allow,omitempty"` // walled garden: reachable without login
+	Redirect string   `yaml:"redirect,omitempty"`
+}
+
+func (c Captive) Active() bool { return len(c.Zones) > 0 }
+
+// CaptivePort serves the portal.
+const CaptivePort = 8082
 
 // OpenVPN is a remote-access VPN server for clients that cannot use
 // WireGuard. Bentara OS keeps its own certificate authority; each client
@@ -799,6 +818,15 @@ func (c *Config) ApplyDefaults() {
 	if o.Zone == "" {
 		o.Zone = "ovpn"
 	}
+	if c.Captive.Mode == "" {
+		c.Captive.Mode = "click"
+	}
+	if c.Captive.Minutes == 0 {
+		c.Captive.Minutes = 240
+	}
+	if c.Captive.Title == "" {
+		c.Captive.Title = "Wi-Fi Tamu"
+	}
 	if c.HA.Role == "" {
 		c.HA.Role = "primary"
 	}
@@ -1164,6 +1192,7 @@ func (c *Config) Validate() error {
 	c.validateHA(add)
 	c.validateIPsec(add)
 	c.validateOpenVPN(add, zones)
+	c.validateCaptive(add, zones)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
@@ -2260,6 +2289,38 @@ func (c *Config) validateOpenVPN(add func(string, ...any), zones map[string]bool
 		names[cl.Name] = true
 		if !commentRe.MatchString(cl.Comment) {
 			add("openvpn client %s: comment contains forbidden characters", cl.Name)
+		}
+	}
+}
+
+func (c *Config) validateCaptive(add func(string, ...any), zones map[string]bool) {
+	p := c.Captive
+	if !p.Active() {
+		return
+	}
+	for _, z := range p.Zones {
+		if !zones[z] {
+			add("captive.zones: unknown zone %q", z)
+		}
+		if slices.Contains(c.DDoS.Zones, z) || slices.Contains(c.Blocklist.Zones, z) {
+			add("captive.zones: %q is an internet-facing zone; the portal is for client networks", z)
+		}
+	}
+	if !slices.Contains([]string{"click", "password", "voucher"}, p.Mode) {
+		add("captive.mode must be click, password or voucher")
+	}
+	if p.Minutes < 5 || p.Minutes > 60*24*30 {
+		add("captive.minutes must be 5..43200")
+	}
+	if len(p.Title) > 80 || len(p.Message) > 2000 {
+		add("captive: title up to 80 and message up to 2000 characters")
+	}
+	if _, err := c.ResolveAddrs(p.Allow); err != nil {
+		add("captive.allow: %v", err)
+	}
+	if p.Redirect != "" {
+		if u, err := url.Parse(p.Redirect); err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			add("captive.redirect must be an http(s):// URL")
 		}
 	}
 }

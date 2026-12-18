@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Captive.Title}}</title>
+<script src="{{.Static}}theme.js"></script>
+<link rel="stylesheet" href="{{.Static}}style.css">
+</head>
+<body class="plain blocked">
+<header class="blocked-top portal-top"><span class="brand"><svg class="mark" aria-hidden="true"><use href="{{.Static}}icons.svg#mark"/></svg><span class="wordmark"><b>{{.Captive.Title}}</b></span></span></header>
+<main class="blocked-main">
+  <section class="blocked-card">
+  {{if .Done}}
+    <p class="blocked-code portal-ok">Terhubung</p>
+    <h1>Anda sudah tersambung ke internet</h1>
+    <p>Akses berlaku sampai {{.Session.Expires.Format "02/01/2006 15:04"}}.</p>
+    {{with .Next}}<p><a class="btn" href="{{.}}">Lanjutkan</a></p>{{end}}
+  {{else}}
+    <h1>{{.Captive.Title}}</h1>
+    {{with .Captive.Message}}<p class="portal-msg">{{.}}</p>{{end}}
+    {{with .Err}}<p class="flash err" role="alert">{{.}}</p>{{end}}
+    <form class="form" method="post" action="/.bentara-portal/login">
+      <input type="hidden" name="back" value="{{.Back}}">
+      {{if eq .Captive.Mode "password"}}<label>Password Wi-Fi<input name="password" type="password" required autofocus></label>
+      {{else if eq .Captive.Mode "voucher"}}<label>Kode voucher<input name="code" required autofocus autocapitalize="characters" autocomplete="off" placeholder="ABCD-EFGH"></label>
+      {{else}}<label class="check"><input type="checkbox" name="agree" required> Saya menyetujui ketentuan penggunaan jaringan ini</label>{{end}}
+      <button class="btn-block">Sambungkan</button>
+    </form>
+    <p class="muted small">Akses berlaku {{.Captive.Minutes}} menit{{with .Hostname}} · {{.}}{{end}}.</p>
+  {{end}}
+  </section>
+</main>
+</body>
+</html>

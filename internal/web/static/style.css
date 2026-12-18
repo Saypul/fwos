@@ -410,3 +410,9 @@ td .inline-form input[type=password] { width: 150px; }
 td.ops { white-space: nowrap; }
 .vip-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 16px; margin-top: 8px; }
 .vip-grid label { display: flex; flex-direction: column; gap: 4px; }
+/* Guest portal. */
+.portal-top { border-bottom-color: var(--ok); }
+.portal-ok { color: var(--ok); }
+.portal-msg { white-space: pre-line; }
+.blocked-card .form { margin-top: 16px; }
+code.voucher { font-size: 15px; letter-spacing: .08em; }

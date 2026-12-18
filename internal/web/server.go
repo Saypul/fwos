@@ -27,6 +27,7 @@ import (
 	"fwos/internal/apply"
 	"fwos/internal/blocklist"
 	"fwos/internal/brand"
+	"fwos/internal/captive"
 	"fwos/internal/config"
 	"fwos/internal/dnsfilter"
 	"fwos/internal/geoip"
@@ -67,6 +68,8 @@ type Server struct {
 	unitLog func(unit, since string) []string
 	// blockedTpl is the stand-alone "site blocked" page.
 	blockedTpl *template.Template
+	portalTpl  *template.Template
+	captive    *captive.Manager
 
 	traffic *sampler
 	journal journalFunc
@@ -87,6 +90,7 @@ func New(a *apply.Applier) (*Server, error) {
 	s.ids = ids.New(a.StateDir())
 	s.dnsf = dnsfilter.New(filepath.Join(a.StateDir(), "dns"), func() error { return a.Run("systemctl", "try-restart", "fwos-dns") })
 	s.unitLog = journalLines
+	s.captive = captive.New(filepath.Join(a.StateDir(), "captive"), filepath.Join(a.StateDir(), "blocklist"))
 	s.haStatePath = HAStatePath
 	runningCfg := func() (*config.Config, error) { return config.Load(a.RunningPath()) }
 	s.notify = notify.New(a.StateDir(), runningCfg)
@@ -134,7 +138,7 @@ func New(a *apply.Applier) (*Server, error) {
 	}
 	for _, n := range names {
 		base := filepath.Base(n)
-		if base == "layout.html" || base == "blocked.html" {
+		if base == "layout.html" || base == "blocked.html" || base == "portal.html" {
 			continue
 		}
 		t, err := template.New("layout.html").Funcs(funcs).ParseFS(assets, "templates/layout.html", n)
@@ -144,6 +148,9 @@ func New(a *apply.Applier) (*Server, error) {
 		s.pages[strings.TrimSuffix(base, ".html")] = t
 	}
 	if s.blockedTpl, err = template.New("blocked.html").Funcs(funcs).ParseFS(assets, "templates/blocked.html"); err != nil {
+		return nil, err
+	}
+	if s.portalTpl, err = template.New("portal.html").Funcs(funcs).ParseFS(assets, "templates/portal.html"); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -159,6 +166,8 @@ func (s *Server) ListenAndServe() error {
 	go s.blocklistLoop()
 	go s.idsLoop()
 	go s.serveBlockPage()
+	go s.serveCaptive()
+	go s.captiveLoop()
 	go s.wanLoop()
 	go s.ensurePackages()
 	go s.dnsLoop()
@@ -283,6 +292,10 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /ipsec", s.ipsecPage)
 	authed.HandleFunc("POST /ipsec/save", s.ipsecSave)
 	authed.HandleFunc("POST /ipsec/{name}/{op}", s.ipsecOp)
+	authed.HandleFunc("GET /captive", s.captiveAdmin)
+	authed.HandleFunc("POST /captive/settings", s.captiveSettings)
+	authed.HandleFunc("POST /captive/vouchers", s.captiveVouchers)
+	authed.HandleFunc("POST /captive/kick", s.captiveKick)
 	authed.HandleFunc("GET /ha", s.haPage)
 	authed.HandleFunc("POST /ha/settings", s.haSettings)
 	authed.HandleFunc("POST /ha/sync", s.haSyncNow)

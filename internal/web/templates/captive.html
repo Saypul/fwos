@@ -1,0 +1,58 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}{{$p := .Cfg.Captive}}
+<div class="page-head">
+  <div>
+    <h1>Captive portal</h1>
+    <p class="muted">Jaringan tamu dengan halaman login. Sebelum masuk, permintaan web perangkat diarahkan ke portal dan semua trafik lain ditahan (kecuali DNS dan alamat di <i>walled garden</i>); HP dan laptop membuka halaman login sendiri. Setelah masuk, perangkat mendapat akses selama durasi yang ditentukan, lalu tetap tunduk pada rule zona.</p>
+  </div>
+  {{if $p.Active}}<span class="state ok"><span class="dot"></span>Aktif di {{join $p.Zones ", "}} · {{len $d.Sessions}} perangkat</span>{{else}}<span class="state warn"><span class="dot"></span>Nonaktif</span>{{end}}
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Perangkat tersambung</h2></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>IP</th><th>MAC</th><th>Cara masuk</th><th>Mulai</th><th>Berakhir</th><th></th></tr></thead>
+  <tbody>{{range $d.Sessions}}<tr><td><code>{{.IP}}</code></td><td><code>{{.MAC}}</code></td><td>{{.Method}}</td><td>{{when .Start}}</td><td>{{when .Expires}}</td>
+    <td class="ops"><form method="post" action="/captive/kick"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="ip" value="{{.IP}}"><button class="ghost danger">Putus</button></form></td></tr>
+  {{else}}<tr><td colspan="6" class="muted">Belum ada perangkat.</td></tr>{{end}}</tbody></table></div>
+</section>
+
+{{if eq $p.Mode "voucher"}}
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Voucher</h2><button type="button" class="ghost no-print" data-print>Cetak</button></div>
+  <div class="table-wrap flush"><table>
+  <thead><tr><th>Kode</th><th class="num">Durasi</th><th>Dibuat</th><th>Status</th><th>Keterangan</th><th class="no-print"></th></tr></thead>
+  <tbody>{{range $d.Vouchers}}<tr class="{{if not .Used.IsZero}}off{{end}}"><td><code class="voucher">{{.Code}}</code></td><td class="num">{{.Minutes}} menit</td><td>{{when .Created}}</td>
+    <td>{{if .Used.IsZero}}<span class="pill ok">belum dipakai</span>{{else}}dipakai {{when .Used}} <small class="muted">{{.UsedBy}}</small>{{end}}</td><td>{{.Comment}}</td>
+    <td class="ops no-print"><form method="post" action="/captive/vouchers"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="delete" value="{{.Code}}"><button class="ghost danger">Hapus</button></form></td></tr>
+  {{else}}<tr><td colspan="6" class="muted">Belum ada voucher.</td></tr>{{end}}</tbody></table></div>
+  <form class="form inline-form panel-foot no-print" method="post" action="/captive/vouchers"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <label>Jumlah<input name="count" type="number" min="1" max="500" value="10"></label>
+    <label>Durasi (menit)<input name="minutes" type="number" min="5" value="{{$p.Minutes}}"></label>
+    <label class="grow">Keterangan<input name="comment" placeholder="mis. ruang rapat"></label>
+    <button>Buat voucher</button></form>
+</section>
+{{end}}
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Pengaturan</h2></div>
+  <form class="form panel-body" method="post" action="/captive/settings"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <fieldset class="wide"><legend>Zona tamu <small class="muted">kosong = portal mati</small></legend>
+        {{$z := $p.Zones}}{{range .Cfg.Zones}}<label class="check"><input type="checkbox" name="zones" value="{{.}}" {{if has $z .}}checked{{end}}> {{.}}</label>{{end}}</fieldset>
+      <label>Cara masuk<select name="mode">
+        <option value="click" {{if eq $p.Mode "click"}}selected{{end}}>klik setuju ketentuan</option>
+        <option value="password" {{if eq $p.Mode "password"}}selected{{end}}>password bersama</option>
+        <option value="voucher" {{if eq $p.Mode "voucher"}}selected{{end}}>voucher sekali pakai</option></select></label>
+      <label>Durasi akses (menit)<input name="minutes" type="number" min="5" value="{{$p.Minutes}}"></label>
+      <label>Password tamu <small class="muted">{{if $d.HasPassword}}tersimpan; kosongkan untuk tetap{{else}}untuk mode password{{end}}</small><input name="password" type="password" autocomplete="new-password"></label>
+      <label>Judul halaman<input name="title" value="{{$p.Title}}" maxlength="80"></label>
+      <label class="wide">Pesan / ketentuan<textarea name="message" rows="3" maxlength="2000">{{$p.Message}}</textarea></label>
+      <label class="wide">Walled garden <small class="muted">IP/CIDR yang boleh diakses sebelum masuk</small><input name="allow" value="{{join $p.Allow ", "}}"></label>
+      <label class="wide">Setelah masuk buka <small class="muted">opsional, mis. situs kantor</small><input name="redirect" value="{{$p.Redirect}}" placeholder="https://…"></label>
+    </div>
+    <div class="row"><button>Simpan</button></div>
+  </form>
+</section>
+<p class="muted small">Aktifkan juga DHCP dan DNS di zona tamu (menu Layanan) dan buat rule <code>from: tamu</code> → <code>to: internet</code>. Sesi tetap berlaku setelah Terapkan atau restart.</p>
+{{end}}

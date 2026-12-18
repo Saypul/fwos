@@ -172,6 +172,10 @@ func Nftables(c *config.Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	capNat, capIn, capFwd := captive(c, w)
+	for _, l := range capFwd {
+		w.rule(config.ChainForward, l)
+	}
 	qosChain, qosForward := qos(c, w)
 	geoChain, geoForward := geoip(c, w)
 	for _, l := range geoForward {
@@ -179,7 +183,7 @@ func Nftables(c *config.Config) (string, error) {
 	}
 	svcInput, svcForward, svcNat := serviceRules(c)
 	ipsecIn, ipsecFwd := ipsecRules(c)
-	for _, l := range append(append(append(haRules(c), ipsecIn...), openvpnRules(c)...), svcInput...) {
+	for _, l := range append(append(append(append(haRules(c), ipsecIn...), openvpnRules(c)...), capIn...), svcInput...) {
 		w.rule(config.ChainInput, l)
 	}
 	for _, l := range ipsecFwd {
@@ -218,6 +222,7 @@ func Nftables(c *config.Config) (string, error) {
 	b.WriteString(natChains)
 	b.WriteString(svcNat)
 	b.WriteString(geoChain)
+	b.WriteString(capNat)
 	b.WriteString(qosChain)
 
 	b.WriteString(`	chain input {

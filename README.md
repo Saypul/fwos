@@ -37,6 +37,7 @@ Detail di [Instalasi](#instalasi). Daftar uji langkah demi langkah ada di **[doc
 | **Multi-WAN** | Beberapa koneksi internet dengan pemantauan ping per gateway; **failover** otomatis (hitungan detik) atau **load balancing** berbobot; status, latensi, loss dan riwayat kejadian di panel; `fwctl wan`. |
 | **QoS** | Shaping link internet dengan **CAKE** (upload dan download lewat IFB): tanpa bufferbloat, bandwidth adil per perangkat; **prioritas** voice/video/normal/bulk berdasarkan port/alamat (DSCP, juga untuk arah download lewat conntrack); **batas bandwidth** per perangkat atau per grup; statistik per prioritas (byte, drop, delay). |
 | **Geo-IP** | Blokir negara tertentu atau **hanya izinkan** negara tertentu untuk koneksi masuk (opsional juga koneksi keluar); data negara diperbarui otomatis; cek negara sebuah IP; jaringan sendiri dan gateway tidak pernah terblokir. |
+| **Captive portal** | Jaringan tamu dengan halaman login (klik setuju, password bersama, atau **voucher** sekali pakai yang bisa dicetak); HP/laptop membuka portal sendiri; walled garden; daftar perangkat dan tombol putus; sesi bertahan saat Terapkan. |
 | **DHCP** | Server DHCP per interface (rentang, lama sewa, gateway/DNS/domain/NTP untuk klien), reservasi IP per MAC (juga dari daftar klien), DHCP relay; daftar klien aktif. |
 | **DNS & filter** | Resolver cache untuk klien, record lokal, **filter domain** (termasuk subdomain) dari daftar internet (hosts/adblock) dan daftar manual dengan pengecualian; jawaban ke halaman blokir atau NXDOMAIN; **paksa DNS** (query ke DNS lain dibelokkan, DNS-over-TLS ditolak); statistik query. |
 | **NTP** | Sinkronisasi jam (chrony) dengan status di panel; server waktu untuk klien per zona. |
@@ -297,6 +298,10 @@ Menu **Jaringan → QoS** atau `qos:` di `config.yaml`. Memakai fitur kernel (tc
 Menu **Firewall → Geo-IP** atau `geoip:` di `config.yaml`: `zones` (sisi internet), `mode` (`block` atau `allow`), `countries` (kode ISO, mis. `CN`, `RU`), `outbound` (mode block: klien juga tidak bisa menghubungi negara itu), `allow` (pengecualian), `update_hours` (default 168). Data rentang IP per negara diunduh dari ipdeny.com (`geoip.source`/`source6` bisa diganti) dan disimpan, jadi unduhan yang gagal memakai salinan terakhir.
 
 Filter berlaku untuk **koneksi baru** setelah conntrack, sehingga balasan untuk koneksi yang dimulai klien LAN tidak terpengaruh, juga di mode `allow`. Jaringan sendiri, route internal, `management.allow` (kecuali `0.0.0.0/0`), gateway di zona itu dan `geoip.allow` tidak pernah diblokir. Pemetaan IP ke negara tidak sempurna (VPN, proxy, CDN). Di mode `allow`, koneksi masuk juga ditolak selama data negara belum terunduh.
+
+## Captive portal
+
+Menu **Layanan → Captive portal** atau `captive:` di `config.yaml` (`zones`, `mode` click/password/voucher, `minutes`, `title`, `message`, `allow`, `redirect`). Di zona tamu, perangkat yang belum masuk: HTTP diarahkan ke portal (port 8082, jawaban 511 agar deteksi captive portal HP/laptop terpicu), HTTPS ditolak cepat, DNS tetap jalan, trafik lain di-drop kecuali alamat `allow` (walled garden). Setelah masuk, IP perangkat masuk set nftables dengan timeout sesuai durasi (voucher memakai durasinya sendiri) dan trafiknya mengikuti rule zona biasa. Password tamu dan voucher disimpan di `/etc/fwos/captive`; sesi disalin ke file elemen sehingga bertahan saat Terapkan. Aktifkan juga DHCP dan DNS di zona tamu.
 
 ## DHCP, DNS dan NTP
 
@@ -559,6 +564,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] Captive portal (klik, password, voucher)
 - [x] OpenVPN remote access dengan PKI bawaan
 - [x] IPsec site-to-site (route-based, strongSwan)
 - [x] REST API dengan token dan spesifikasi OpenAPI
