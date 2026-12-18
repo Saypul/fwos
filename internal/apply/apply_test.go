@@ -214,8 +214,10 @@ func TestWireGuardActivation(t *testing.T) {
 	if err := a.Apply(c, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if got := wgCalls(*calls); len(got) != 1 || got[0] != "systemctl disable --now wg-quick@wg0" {
-		t.Errorf("disable: %q", got)
+	// wg-quick down fails without the (removed) config: the device goes
+	// with ip link del.
+	if got := wgCalls(*calls); strings.Join(got, "|") != "systemctl disable --now wg-quick@wg0|systemctl reset-failed wg-quick@wg0" || !slices.Contains(*calls, "ip link del wg0") {
+		t.Errorf("disable: %q", *calls)
 	}
 	if _, err := os.Stat(filepath.Join(a.Root, "etc/wireguard/wg0.conf")); !os.IsNotExist(err) {
 		t.Error("wg0.conf left behind after disabling")
@@ -357,5 +359,41 @@ func TestApplyRefusesIDSOnLowMemory(t *testing.T) {
 	c.IDS.Enabled, c.IDS.Zones = true, []string{c.Interfaces[0].Zone}
 	if err := a.Apply(c, 0); err == nil || !strings.Contains(err.Error(), "RAM VM 967 MB") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// Interfaces from .netdev files (VLANs, IPsec XFRM) are deleted when they
+// are no longer configured: networkd only creates them. A rollback brings
+// them back through networkd and deletes the ones it does not restore.
+func TestRemovedNetdevsAreDeleted(t *testing.T) {
+	a, calls := setup(t)
+	c := example(t)
+	c.Interfaces = append(c.Interfaces, config.Interface{Name: "tamu", Dev: c.Interfaces[0].Dev, VLAN: 99, Zone: "tamu", Addresses: []string{"10.99.9.1/24"}})
+	if err := a.Apply(c, 0); err != nil {
+		t.Fatal(err)
+	}
+	vlan := c.Interfaces[len(c.Interfaces)-1].Device()
+	if slices.Contains(*calls, "ip link del "+vlan) {
+		t.Fatal("VLAN deleted while configured")
+	}
+	c.Interfaces = c.Interfaces[:len(c.Interfaces)-1]
+	*calls = nil
+	if err := a.Apply(c, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(*calls, "ip link del "+vlan) {
+		t.Errorf("removed VLAN %s not deleted: %q", vlan, *calls)
+	}
+	for _, l := range a.netdevLinks() {
+		if l == vlan {
+			t.Error("netdev file of the removed VLAN kept")
+		}
+	}
+	*calls = nil
+	if err := a.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(*calls, "ip link del "+vlan) || !slices.Contains(a.netdevLinks(), vlan) {
+		t.Errorf("rollback must restore the VLAN, not delete it: %q", *calls)
 	}
 }

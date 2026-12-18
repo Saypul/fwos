@@ -75,6 +75,10 @@ type Applier struct {
 	MemMB func() int
 
 	mu sync.Mutex
+	// oldLinks are the interfaces fwos's .netdev files created before the
+	// files were replaced; activate deletes those no longer configured
+	// (networkd never removes a netdev itself).
+	oldLinks []string
 }
 
 func New(self string) *Applier {
@@ -372,6 +376,7 @@ func (a *Applier) install(files render.Files) error {
 }
 
 func (a *Applier) removeOwned() error {
+	a.oldLinks = a.netdevLinks()
 	files, err := a.installed()
 	if err != nil {
 		return err
@@ -389,6 +394,7 @@ func (a *Applier) removeOwned() error {
 // restoreFiles replaces every fwos-owned file with the snapshot. Files that
 // did not exist at snapshot time are removed.
 func (a *Applier) restoreFiles() error {
+	a.oldLinks = a.netdevLinks()
 	owned, err := a.installed()
 	if err != nil {
 		return err
@@ -468,6 +474,13 @@ func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP, prevQoS, prevHA, p
 	if err := a.Run("networkctl", "reload"); err != nil {
 		return err
 	}
+	cur := a.netdevLinks()
+	for _, l := range a.oldLinks {
+		if !slices.Contains(cur, l) {
+			a.Run("ip", "link", "del", l)
+		}
+	}
+	a.oldLinks = nil
 	if err := a.activateWG(prevWG); err != nil {
 		return err
 	}
@@ -600,7 +613,11 @@ func (a *Applier) activateWG(prev string) error {
 	cur, err := os.ReadFile(a.p(wgConf))
 	if errors.Is(err, os.ErrNotExist) {
 		if prev != "" {
+			// wg-quick down needs the config that is already gone: the
+			// unit's stop fails, so the device is removed here.
 			a.Run("systemctl", "disable", "--now", wgUnit)
+			a.Run("ip", "link", "del", config.WGDevice)
+			a.Run("systemctl", "reset-failed", wgUnit)
 		}
 		return nil
 	}
@@ -920,4 +937,22 @@ var MemTotalMB = func() int {
 		}
 	}
 	return 0
+}
+
+// netdevLinks lists the interface names fwos's .netdev files define.
+func (a *Applier) netdevLinks() []string {
+	files, _ := filepath.Glob(a.p("etc/systemd/network/" + render.NetworkdPrefix + "*.netdev"))
+	var names []string
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(line), "Name="); ok && v != "" {
+				names = append(names, v)
+			}
+		}
+	}
+	return names
 }

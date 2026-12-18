@@ -10,6 +10,7 @@
 </div>
 
 {{if not $d.IDS.Enabled}}
+{{if $d.TooLittle}}<p class="flash err">RAM VM hanya {{$d.MemMB}} MB: Terapkan akan menolak menyalakan IDS sampai RAM minimal 1,5 GB (disarankan 2 GB), agar firewall tidak kehabisan memori.</p>{{end}}
 <div class="card">
   <h2>IDS belum aktif</h2>
   <p>Suricata dengan ET Open (±54.000 rule) memakai sekitar <b>650 MB RAM, puncak ±900 MB saat update rule</b>. VM ini punya {{if $d.MemMB}}<b>{{$d.MemMB}} MB</b>{{else}}RAM yang tidak terbaca{{end}}{{if $d.LowMem}}, <b>naikkan dulu ke minimal 2 GB (nyaman 3 GB)</b> di Proxmox{{end}}. Isi pengaturan berikut, centang <b>IDS aktif</b>, simpan, lalu Terapkan.</p>
