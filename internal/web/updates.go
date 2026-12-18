@@ -81,6 +81,9 @@ func (s *Server) systemPage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.upd.mu.Unlock()
 	data["PkgMissing"], data["PkgInstalled"], data["PkgErr"] = s.packageStatus()
+	for k, v := range s.osView() {
+		data[k] = v
+	}
 	s.render(w, r, "system", c, data)
 }
 

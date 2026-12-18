@@ -10,10 +10,13 @@ import (
 	"strings"
 
 	"fwos/internal/config"
+	"fwos/internal/osupdate"
 	"fwos/internal/wireguard"
 )
 
 const (
+	// AptConf turns Debian's daily security updates on or off.
+	AptConf    = "apt/52fwos-auto-upgrades"
 	NftFile    = "nftables.nft"
 	SysctlFile = "sysctl.conf"
 	// NetworkdPrefix marks networkd files owned by fwos so apply can
@@ -49,6 +52,7 @@ func All(c *config.Config, sec *wireguard.Secrets) (Files, error) {
 		files[NTPConf] = n
 	}
 	files[QoSScript] = QoS(c)
+	files[AptConf] = osupdate.AutoConf(c.System.AutoSecurityUpdates)
 	if ov := OpenVPNServer(c); ov != "" {
 		files[OVPNConf] = ov
 	}

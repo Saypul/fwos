@@ -21,6 +21,28 @@
   </div>
 </div>
 
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Paket sistem (Debian)</h2>
+    <form method="post" action="/system/os/check"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">Cek update paket</button></form></div>
+  {{$os := .Data.OS}}
+  <div class="kpis">
+    <div class="kpi"><span class="kpi-label">Update keamanan</span><b class="kpi-value {{if $os.Security}}bad{{end}}">{{$os.Security}}</b><span class="kpi-note">dari {{len $os.Packages}} paket yang bisa di-update</span></div>
+    <div class="kpi"><span class="kpi-label">Terakhir dicek</span><b class="kpi-value">{{if .Data.OSChecked.IsZero}}-{{else}}{{.Data.OSChecked.Format "15:04"}}{{end}}</b><span class="kpi-note">{{with .Data.OSErr}}<span class="badge-err">{{.}}</span>{{else}}otomatis setiap hari{{end}}</span></div>
+    <div class="kpi"><span class="kpi-label">Update otomatis</span><b class="kpi-value">{{if .Cfg.System.AutoSecurityUpdates}}aktif{{else}}<span class="muted">mati</span>{{end}}</b><span class="kpi-note">hanya update keamanan, tanpa reboot otomatis</span></div>
+    <div class="kpi"><span class="kpi-label">Reboot</span><b class="kpi-value {{if $os.RebootRequired}}bad{{end}}">{{if $os.RebootRequired}}perlu{{else}}tidak perlu{{end}}</b><span class="kpi-note">{{join $os.RebootPkgs ", "}}</span></div>
+  </div>
+  {{with .Data.OSRunning}}<p class="flash warn panel-note">Sedang memasang {{.}}… muat ulang halaman untuk melihat hasilnya.</p>{{end}}
+  {{if $os.Packages}}<div class="table-wrap flush scroll"><table><thead><tr><th>Paket</th><th>Versi sekarang</th><th>Versi baru</th><th></th></tr></thead>
+    <tbody>{{range $os.Packages}}<tr><td><code>{{.Name}}</code></td><td>{{.From}}</td><td>{{.To}}</td><td>{{if .Security}}<span class="pill bad">keamanan</span>{{end}}</td></tr>{{end}}</tbody></table></div>{{end}}
+  <div class="row panel-foot form">
+    <form method="post" action="/system/os/install" data-confirm="Pasang update keamanan sekarang?"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="what" value="security"><button class="go" {{if .Data.OSRunning}}disabled{{end}}>Pasang update keamanan</button></form>
+    <form method="post" action="/system/os/install" data-confirm="Pasang semua update paket? Bisa memakan waktu."><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="what" value="all"><button class="ghost" {{if .Data.OSRunning}}disabled{{end}}>Pasang semua update</button></form>
+    <form method="post" action="/system/os/auto"><input type="hidden" name="csrf" value="{{$csrf}}"><label class="check"><input type="checkbox" name="auto" {{if .Cfg.System.AutoSecurityUpdates}}checked{{end}}> Update keamanan otomatis setiap hari</label><button class="ghost">Simpan</button></form>
+    <form method="post" action="/system/reboot" data-confirm="Reboot firewall sekarang? Koneksi akan putus 1–2 menit."><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Reboot</button></form>
+  </div>
+  {{with .Data.OSLog}}<details class="panel-body"><summary>Keluaran pemasangan terakhir</summary><pre class="small">{{.}}</pre></details>{{end}}
+</section>
+
 <form class="card form" method="post" action="/system/token">
   <h2>Token GitHub</h2>
   <input type="hidden" name="csrf" value="{{$csrf}}">

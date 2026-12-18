@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 [ -x bin/fwctl ] || { echo "bin/fwctl missing - run 'make' first"; exit 1; }
 
 apt-get update
-apt-get install -y --no-install-recommends nftables iproute2 systemd-resolved wireguard-tools suricata suricata-update dnsmasq-base chrony keepalived conntrackd strongswan-swanctl charon-systemd openvpn
+apt-get install -y --no-install-recommends nftables iproute2 systemd-resolved wireguard-tools suricata suricata-update dnsmasq-base chrony keepalived conntrackd strongswan-swanctl charon-systemd openvpn unattended-upgrades
 
 install -m 0755 bin/fwctl /usr/local/bin/fwctl
 install -d -m 0700 /etc/fwos

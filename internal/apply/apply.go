@@ -45,6 +45,7 @@ const (
 	ipsecUnit    = "strongswan"
 	ovpnConf     = "etc/fwos/openvpn/server.conf"
 	ovpnUnit     = "fwos-openvpn"
+	aptConf      = "etc/apt/apt.conf.d/52fwos-auto-upgrades"
 	// IPsecPSKFile holds the pre-shared keys by tunnel name (JSON).
 	IPsecPSKFile = "etc/fwos/ipsec-psk.json"
 )
@@ -82,7 +83,7 @@ func (a *Applier) pendingPath() string   { return a.p("etc/fwos/rollback/pending
 
 // installed lists the system files fwos owns, relative to Root.
 func (a *Applier) installed() ([]string, error) {
-	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf, qosScript, haConf, ctdConf, ipsecConf, ipsecSecrets, ovpnConf}
+	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf, qosScript, haConf, ctdConf, ipsecConf, ipsecSecrets, ovpnConf, aptConf}
 	nd, err := filepath.Glob(a.p("etc/systemd/network/" + render.NetworkdPrefix + "*"))
 	if err != nil {
 		return nil, err
@@ -120,6 +121,8 @@ func target(name string) string {
 		return ipsecConf
 	case name == render.OVPNConf:
 		return ovpnConf
+	case name == render.AptConf:
+		return aptConf
 	case name == render.ConntrackdConf:
 		return ctdConf
 	case name == ipsecSecretsName:

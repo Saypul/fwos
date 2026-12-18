@@ -620,6 +620,9 @@ func (b Blocklist) Active() bool { return len(b.Zones) > 0 }
 type System struct {
 	Hostname string   `yaml:"hostname"`
 	DNS      []string `yaml:"dns,omitempty"`
+	// AutoSecurityUpdates installs Debian security updates daily
+	// (unattended-upgrades); the firewall never reboots by itself.
+	AutoSecurityUpdates bool `yaml:"auto_security_updates,omitempty"`
 }
 
 // Management controls access to the firewall itself (SSH and web UI).

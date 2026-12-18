@@ -34,6 +34,7 @@ import (
 	"fwos/internal/hasync"
 	"fwos/internal/ids"
 	"fwos/internal/notify"
+	"fwos/internal/osupdate"
 	"fwos/internal/render"
 	"fwos/internal/syslogfwd"
 	"fwos/internal/users"
@@ -71,6 +72,8 @@ type Server struct {
 	portalTpl  *template.Template
 	captive    *captive.Manager
 	urls       urlLog
+	os         osState
+	osRun      osupdate.Runner // tests
 
 	traffic *sampler
 	journal journalFunc
@@ -170,6 +173,7 @@ func (s *Server) ListenAndServe() error {
 	go s.serveBlockPage()
 	go s.serveCaptive()
 	go s.serveInspect()
+	go s.osLoop()
 	go s.captiveLoop()
 	go s.wanLoop()
 	go s.ensurePackages()
@@ -328,6 +332,10 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("POST /system/token", s.systemToken)
 	authed.HandleFunc("POST /system/check", s.systemCheck)
 	authed.HandleFunc("POST /system/update", s.systemUpdate)
+	authed.HandleFunc("POST /system/os/check", s.osCheckPost)
+	authed.HandleFunc("POST /system/os/install", s.osInstall)
+	authed.HandleFunc("POST /system/os/auto", s.osAuto)
+	authed.HandleFunc("POST /system/reboot", s.osReboot)
 	mux.Handle("/", s.requireAuth(authed))
 
 	return secureHeaders(mux)

@@ -393,6 +393,10 @@ ipsec:
 
 Pre-shared key diisi di panel (disimpan di `/etc/fwos/ipsec-psk.json`, 0600, bukan di `config.yaml`). Setiap tunnel menjadi interface XFRM `ipsec0`, `ipsec1`… dengan route ke subnet remote; akses diatur dengan rule zona (mis. `from: ipsec` → `to: dist`). Proposal bawaan: AES-GCM/ECP256 dengan cadangan AES-CBC-SHA256/MODP2048. Tunnel dicoba terus sampai peer siap, dan dibangun ulang otomatis saat ada trafik (trap). UDP 500/4500 dan ESP dibuka otomatis; bila firewall di belakang router lain, teruskan UDP 500 dan 4500 ke firewall (NAT-T). Paket `strongswan-swanctl` dan `charon-systemd` ada di ISO (instalasi lama: `fwctl packages`).
 
+## Update paket Debian
+
+**Sistem → Update → Paket sistem** menampilkan paket Debian yang bisa di-update (update keamanan ditandai), dicek otomatis setiap hari dengan notifikasi bila ada update keamanan baru atau firewall perlu reboot. Tombol **Pasang update keamanan** (`unattended-upgrade`) atau **Pasang semua** berjalan di latar belakang; ada tombol **Reboot**. `system.auto_security_updates: true` memasang update keamanan otomatis setiap hari (`/etc/apt/apt.conf.d/52fwos-auto-upgrades`); firewall tidak pernah reboot sendiri.
+
 ## SSL inspection
 
 Menu **Firewall → SSL inspection** atau `tls_inspect:` di `config.yaml` (`zones`, `bypass`, `block_urls`, `block_quic`, `log_urls`). HTTPS (TCP 443) dari zona klien dibelokkan ke proxy di firewall (port 8083). Proxy membaca SNI; domain `bypass` dan koneksi tanpa SNI diteruskan apa adanya tanpa dekripsi. Selebihnya, proxy menampilkan sertifikat yang ditandatangani CA Bentara (`/etc/fwos/tlsinspect/ca.crt`, unduh dari panel, pasang di klien lewat GPO/MDM) dan menyambung ke **IP tujuan asli** sambil memverifikasi sertifikat asli situs, sehingga SNI palsu tidak bisa dipakai untuk menembus tujuan lain. Di dalam proxy berlaku `block_urls` (domain atau domain/awalan-path), filter DNS dan blokir manual, dengan halaman blokir yang tampil benar di HTTPS. `block_quic` menolak UDP 443 agar browser memakai TCP. Tamu captive portal baru diinspeksi setelah masuk.
@@ -572,6 +576,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] Update keamanan Debian dari panel (cek harian, otomatis, reboot)
 - [x] SSL inspection (proxy HTTPS transparan, blokir URL, bypass)
 - [x] Login panel dengan LDAP / Active Directory
 - [x] Captive portal (klik, password, voucher)

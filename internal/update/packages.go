@@ -11,7 +11,7 @@ import (
 // Packages are the Debian packages features of newer releases need. A
 // system installed from an older ISO gets them on its next start of
 // fwos-web (EnsurePackages), since the old updater does not know them.
-var Packages = []string{"dnsmasq-base", "chrony", "keepalived", "conntrackd", "strongswan-swanctl", "charon-systemd", "openvpn"}
+var Packages = []string{"dnsmasq-base", "chrony", "keepalived", "conntrackd", "strongswan-swanctl", "charon-systemd", "openvpn", "unattended-upgrades"}
 
 // Missing returns the packages of list that dpkg does not have installed.
 func Missing(list []string) []string {
