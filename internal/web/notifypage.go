@@ -91,8 +91,16 @@ func (s *Server) syslogSave(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		c.Logging.Remote = append(c.Logging.Remote, config.RemoteLog{Host: strings.TrimSpace(f("host")), Port: port, Proto: f("proto"),
-			Format: f("format"), Filter: f("filter")})
+		rl := config.RemoteLog{Host: strings.TrimSpace(f("host")), Port: port, Proto: f("proto"), Format: f("format"), Filter: f("filter")}
+		if idx := f("index"); idx != "" {
+			i, err := strconv.Atoi(idx)
+			if err != nil || i < 0 || i >= len(c.Logging.Remote) {
+				return fmt.Errorf("server syslog tidak ada")
+			}
+			c.Logging.Remote[i] = rl
+		} else {
+			c.Logging.Remote = append(c.Logging.Remote, rl)
+		}
 		c.ApplyDefaults()
 		return nil
 	})

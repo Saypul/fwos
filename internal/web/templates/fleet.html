@@ -32,6 +32,7 @@
     <td>{{with $x.HAState}}<span class="tag">{{.}}</span>{{end}}</td>
     <td class="small">{{if $x.Pending}}<span class="pill warn">menunggu konfirmasi</span><br>{{else if $x.Dirty}}<span class="tag">ada perubahan belum diterapkan</span><br>{{end}}{{$x.LastEvent}}</td>
     <td class="ops">
+      <a class="btn ghost ico" href="/fleet?device={{.Name}}#device-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a>
       <form method="post" action="/fleet/{{.Name}}/config"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost" title="Unduh config.yaml yang berjalan">Config</button></form>
       {{if and (not $x.Online) (eq $x.Error "sertifikat perangkat berubah sejak dipin")}}<form method="post" action="/fleet/{{.Name}}/repin" data-confirm="Percayai sertifikat baru {{.Name}}? Lakukan hanya jika Anda tahu sertifikatnya memang diganti."><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">Pin ulang</button></form>{{end}}
       <form method="post" action="/fleet/{{.Name}}/delete" data-confirm="Hapus {{.Name}} dari daftar?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form>
@@ -53,15 +54,17 @@
 </section>
 {{end}}
 
-<section class="panel">
-  <div class="panel-head"><h2 class="panel-title">Tambah perangkat</h2></div>
+{{$ed := ""}}{{$dk := $.Q.Get "device"}}{{range $d.Devices}}{{if and $dk (eq .Name $dk)}}{{$ed = .}}{{end}}{{end}}
+<section class="panel" id="device-form">
+  <div class="panel-head"><h2 class="panel-title">{{if $ed}}Ubah perangkat {{$ed.Name}}{{else}}Tambah perangkat{{end}}</h2></div>
   <form class="form panel-body" method="post" action="/fleet"><input type="hidden" name="csrf" value="{{$csrf}}">
+    {{if $ed}}<input type="hidden" name="orig" value="{{$ed.Name}}">{{end}}
     <div class="grid">
-      <label>Nama<input name="name" required pattern="[A-Za-z0-9_\-]{1,40}" placeholder="cabang-surabaya"></label>
-      <label>Alamat panel<input name="url" required placeholder="https://10.20.0.1:8443"></label>
-      <label class="wide">Token API <small class="muted">buat di perangkat itu: Pengguna → Token API (viewer untuk memantau, operator untuk aksi)</small><input name="token" type="password" required autocomplete="off" placeholder="bnt_..."></label>
+      <label>Nama<input name="name" required pattern="[A-Za-z0-9_\-]{1,40}" placeholder="cabang-surabaya" value="{{if $ed}}{{$ed.Name}}{{end}}"></label>
+      <label>Alamat panel {{if $ed}}<small class="muted">alamat baru = sertifikat dipin ulang</small>{{end}}<input name="url" required placeholder="https://10.20.0.1:8443" value="{{if $ed}}{{$ed.URL}}{{end}}"></label>
+      <label class="wide">Token API <small class="muted">{{if $ed}}kosongkan untuk tetap memakai token lama{{else}}buat di perangkat itu: Pengguna → Token API (viewer untuk memantau, operator untuk aksi){{end}}</small><input name="token" type="password" {{if not $ed}}required{{end}} autocomplete="off" placeholder="bnt_..."></label>
     </div>
-    <div class="row"><button>Hubungkan</button></div>
+    <div class="row"><button>{{if $ed}}Simpan{{else}}Hubungkan{{end}}</button>{{if $ed}}<a class="btn ghost" href="/fleet">Batal</a>{{end}}</div>
     <p class="muted small">Sertifikat yang ditunjukkan perangkat saat pertama terhubung dipin; jika nanti berubah (mis. serangan penyadapan), koneksi ditolak sampai Anda mengonfirmasi. Alamat firewall ini juga harus diizinkan di daftar izin token tersebut.</p>
   </form>
 </section>

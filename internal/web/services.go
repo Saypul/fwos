@@ -131,7 +131,13 @@ func (s *Server) dhcpServerDelete(w http.ResponseWriter, r *http.Request) {
 func (s *Server) dhcpStatic(w http.ResponseWriter, r *http.Request) {
 	f := r.PostFormValue
 	h := config.DHCPStatic{MAC: strings.ToLower(strings.TrimSpace(f("mac"))), IP: strings.TrimSpace(f("ip")), Name: strings.TrimSpace(f("name"))}
+	orig := strings.ToLower(strings.TrimSpace(f("orig")))
 	s.mutate(w, r, "/dhcp", func(c *config.Config) error {
+		if orig != "" {
+			for i := range c.DHCP.Servers {
+				c.DHCP.Servers[i].Static = slices.DeleteFunc(c.DHCP.Servers[i].Static, func(x config.DHCPStatic) bool { return x.MAC == orig })
+			}
+		}
 		for i, srv := range c.DHCP.Servers {
 			iface := c.Iface(srv.Interface)
 			if iface == nil {
@@ -161,7 +167,8 @@ func (s *Server) dhcpStaticDelete(w http.ResponseWriter, r *http.Request) {
 func (s *Server) dhcpRelaySave(w http.ResponseWriter, r *http.Request) {
 	s.mutate(w, r, "/dhcp", func(c *config.Config) error {
 		rl := config.DHCPRelay{Interface: r.PostFormValue("interface"), Server: strings.TrimSpace(r.PostFormValue("server"))}
-		c.DHCP.Relays = slices.DeleteFunc(c.DHCP.Relays, func(x config.DHCPRelay) bool { return x.Interface == rl.Interface })
+		orig := r.PostFormValue("orig")
+		c.DHCP.Relays = slices.DeleteFunc(c.DHCP.Relays, func(x config.DHCPRelay) bool { return x.Interface == rl.Interface || x.Interface == orig })
 		if r.PostFormValue("delete") == "" {
 			c.DHCP.Relays = append(c.DHCP.Relays, rl)
 		}
@@ -286,7 +293,16 @@ func (s *Server) dnsSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) dnsRecord(w http.ResponseWriter, r *http.Request) {
 	name, ip := strings.ToLower(strings.TrimSpace(r.PostFormValue("name"))), strings.TrimSpace(r.PostFormValue("ip"))
+	origName, origIP := r.PostFormValue("orig_name"), r.PostFormValue("orig_ip")
 	s.mutate(w, r, "/dns", func(c *config.Config) error {
+		if origName != "" {
+			i := slices.IndexFunc(c.DNS.Records, func(x config.DNSRecord) bool { return x.Name == origName && x.IP == origIP })
+			if i < 0 {
+				return fmt.Errorf("record %s tidak ada", origName)
+			}
+			c.DNS.Records[i] = config.DNSRecord{Name: name, IP: ip}
+			return nil
+		}
 		c.DNS.Records = slices.DeleteFunc(c.DNS.Records, func(x config.DNSRecord) bool { return x.Name == name && (ip == "" || x.IP == ip) })
 		if r.PostFormValue("delete") == "" {
 			c.DNS.Records = append(c.DNS.Records, config.DNSRecord{Name: name, IP: ip})
@@ -330,6 +346,17 @@ func (s *Server) dnsList(w http.ResponseWriter, r *http.Request) {
 		i := slices.IndexFunc(c.DNS.Filter.Lists, func(x config.DNSList) bool { return x.Name == name })
 		switch f("op") {
 		case "add":
+			if orig := f("orig"); orig != "" {
+				j := slices.IndexFunc(c.DNS.Filter.Lists, func(x config.DNSList) bool { return x.Name == orig })
+				if j < 0 {
+					return fmt.Errorf("daftar %q tidak ada", orig)
+				}
+				if i >= 0 && i != j {
+					return fmt.Errorf("daftar %q sudah ada", name)
+				}
+				c.DNS.Filter.Lists[j].Name, c.DNS.Filter.Lists[j].URL = name, strings.TrimSpace(f("url"))
+				return nil
+			}
 			if i >= 0 {
 				return fmt.Errorf("daftar %q sudah ada", name)
 			}

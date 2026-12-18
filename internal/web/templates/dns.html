@@ -66,22 +66,27 @@
   <tr class="{{if .Disabled}}off{{end}}"><td><b>{{.Name}}</b></td><td class="url col-url"><code>{{.URL}}</code></td><td class="num">{{$ls.Count}}</td><td>{{when $ls.Updated}}</td>
     <td>{{if .Disabled}}<span class="tag">nonaktif</span>{{else if $ls.Error}}<span class="pill bad" title="{{$ls.Error}}">gagal</span> <small class="muted">{{$ls.Error}}</small>{{else if $ls.Updated.IsZero}}<span class="tag">belum diunduh</span>{{else}}<span class="pill ok">OK</span>{{end}}</td>
     <td class="ops">
+      <a class="btn ghost ico" href="/dns?list={{.Name}}#list-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a>
       <form method="post" action="/dns/lists"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="toggle"><input type="hidden" name="name" value="{{.Name}}"><button class="ghost ico" title="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}" aria-label="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#{{if .Disabled}}play{{else}}pause{{end}}"/></svg></button></form>
       <form method="post" action="/dns/lists" data-confirm="Hapus daftar {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="delete"><input type="hidden" name="name" value="{{.Name}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>
   {{else}}<tr><td colspan="6" class="muted">Belum ada daftar.</td></tr>{{end}}
   </tbody></table></div>
-  <form class="form inline-form panel-foot" method="post" action="/dns/lists"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="add">
-    <label>Nama<input name="name" required pattern="[a-z][a-z0-9_\-]{0,30}" placeholder="iklan"></label>
-    <label class="grow">URL<input name="url" type="url" required placeholder="https://…/hosts"></label><button>Tambah daftar</button></form>
+  {{$el := ""}}{{$lk := $.Q.Get "list"}}{{range $.Cfg.DNS.Filter.Lists}}{{if and $lk (eq .Name $lk)}}{{$el = .}}{{end}}{{end}}
+  <form id="list-form" class="form inline-form panel-foot" method="post" action="/dns/lists"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="op" value="add">
+    {{if $el}}<input type="hidden" name="orig" value="{{$el.Name}}">{{end}}
+    <label>Nama<input name="name" required pattern="[a-z][a-z0-9_\-]{0,30}" placeholder="iklan" value="{{if $el}}{{$el.Name}}{{end}}"></label>
+    <label class="grow">URL<input name="url" type="url" required placeholder="https://…/hosts" value="{{if $el}}{{$el.URL}}{{end}}"></label><button>{{if $el}}Simpan daftar{{else}}Tambah daftar{{end}}</button>{{if $el}}<a class="btn ghost" href="/dns">Batal</a>{{end}}</form>
 </section>
 
 <section class="panel">
   <div class="panel-head"><h2 class="panel-title">Record lokal</h2></div>
   <div class="table-wrap flush"><table><thead><tr><th>Nama</th><th>IP</th><th></th></tr></thead><tbody>
-  {{range .Cfg.DNS.Records}}<tr><td><code>{{.Name}}</code></td><td><code>{{.IP}}</code></td><td class="ops"><form method="post" action="/dns/records"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="ip" value="{{.IP}}"><input type="hidden" name="delete" value="1"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>
+  {{range .Cfg.DNS.Records}}<tr><td><code>{{.Name}}</code></td><td><code>{{.IP}}</code></td><td class="ops"><a class="btn ghost ico" href="/dns?record={{.Name}}&amp;ip={{.IP}}#record-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a><form method="post" action="/dns/records"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="ip" value="{{.IP}}"><input type="hidden" name="delete" value="1"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>
   {{else}}<tr><td colspan="3" class="muted">Belum ada.</td></tr>{{end}}</tbody></table></div>
-  <form class="form inline-form panel-foot" method="post" action="/dns/records"><input type="hidden" name="csrf" value="{{$csrf}}">
-    <label>Nama<input name="name" required placeholder="nas.kantor.lan"></label><label>IP<input name="ip" required placeholder="10.10.1.20"></label><button>Tambah</button></form>
+  {{$er := ""}}{{$rn := $.Q.Get "record"}}{{$ri := $.Q.Get "ip"}}{{range $.Cfg.DNS.Records}}{{if and $rn (eq .Name $rn) (eq .IP $ri)}}{{$er = .}}{{end}}{{end}}
+  <form id="record-form" class="form inline-form panel-foot" method="post" action="/dns/records"><input type="hidden" name="csrf" value="{{$csrf}}">
+    {{if $er}}<input type="hidden" name="orig_name" value="{{$er.Name}}"><input type="hidden" name="orig_ip" value="{{$er.IP}}">{{end}}
+    <label>Nama<input name="name" required placeholder="nas.kantor.lan" value="{{if $er}}{{$er.Name}}{{end}}"></label><label>IP<input name="ip" required placeholder="10.10.1.20" value="{{if $er}}{{$er.IP}}{{end}}"></label><button>{{if $er}}Simpan{{else}}Tambah{{end}}</button>{{if $er}}<a class="btn ghost" href="/dns">Batal</a>{{end}}</form>
 </section>
 
 <section class="panel" id="settings">

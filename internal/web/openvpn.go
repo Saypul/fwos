@@ -80,6 +80,12 @@ func (s *Server) openvpnClient(w http.ResponseWriter, r *http.Request) {
 				return fmt.Errorf("klien %s tidak ada", name)
 			}
 			c.OpenVPN.Clients[i].Disabled = !c.OpenVPN.Clients[i].Disabled
+		case "edit":
+			// The name is the certificate's: only the comment changes.
+			if i < 0 {
+				return fmt.Errorf("klien %s tidak ada", name)
+			}
+			c.OpenVPN.Clients[i].Comment = strings.TrimSpace(f("comment"))
 		case "delete":
 			if i < 0 {
 				return fmt.Errorf("klien %s tidak ada", name)

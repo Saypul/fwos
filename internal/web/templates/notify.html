@@ -67,16 +67,18 @@
   <tr><td><code>{{$l.Host}}:{{$l.Port}}</code></td><td>{{$l.Proto}}</td><td>{{$l.Format}}</td><td>{{$l.Filter}}</td>
     {{$st := false}}{{range $d.Syslog}}{{if eq .Target $k}}{{$st = .}}{{end}}{{end}}
     <td class="num">{{if $st}}{{$st.Sent}}{{else}}-{{end}}</td><td>{{if $st}}{{if $st.Errors}}<span class="badge-err">{{$st.Errors}}: {{$st.Last}}</span>{{else}}<span class="muted">-</span>{{end}}{{end}}</td>
-    <td class="ops"><form method="post" action="/notify/syslog"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="delete" value="{{$i}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>
+    <td class="ops"><a class="btn ghost ico" href="/notify?syslog={{$i}}#syslog-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a><form method="post" action="/notify/syslog"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="delete" value="{{$i}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>
   {{else}}<tr><td colspan="7" class="muted">Belum ada server.</td></tr>{{end}}
   </tbody></table></div>
-  <form class="form inline-form panel-foot" method="post" action="/notify/syslog"><input type="hidden" name="csrf" value="{{$csrf}}">
-    <label class="grow">Server<input name="host" required placeholder="10.0.0.50 atau siem.kantor.id"></label>
-    <label>Port<input name="port" type="number" placeholder="514"></label>
-    <label>Protokol<select name="proto"><option>udp</option><option>tcp</option><option>tls</option></select></label>
-    <label>Format<select name="format"><option>rfc5424</option><option>rfc3164</option></select></label>
-    <label>Filter<select name="filter"><option>firewall</option><option>security</option><option>all</option></select></label>
-    <button>Tambah</button></form>
+  {{$el := ""}}{{$lk := $.Q.Get "syslog"}}{{range $i, $l := $.Cfg.Logging.Remote}}{{if and $lk (eq (printf "%d" $i) $lk)}}{{$el = $l}}{{end}}{{end}}
+  <form id="syslog-form" class="form inline-form panel-foot" method="post" action="/notify/syslog"><input type="hidden" name="csrf" value="{{$csrf}}">
+    {{if $el}}<input type="hidden" name="index" value="{{$lk}}">{{end}}
+    <label class="grow">Server<input name="host" required placeholder="10.0.0.50 atau siem.kantor.id" value="{{if $el}}{{$el.Host}}{{end}}"></label>
+    <label>Port<input name="port" type="number" placeholder="514" value="{{if $el}}{{$el.Port}}{{end}}"></label>
+    <label>Protokol<select name="proto">{{range list "udp" "tcp" "tls"}}<option {{if and $el (eq . $el.Proto)}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <label>Format<select name="format">{{range list "rfc5424" "rfc3164"}}<option {{if and $el (eq . $el.Format)}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <label>Filter<select name="filter">{{range list "firewall" "security" "all"}}<option {{if and $el (eq . $el.Filter)}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <button>{{if $el}}Simpan{{else}}Tambah{{end}}</button>{{if $el}}<a class="btn ghost" href="/notify">Batal</a>{{end}}</form>
 </section>
 
 <section class="panel">

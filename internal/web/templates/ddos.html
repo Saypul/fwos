@@ -55,17 +55,19 @@
   <tbody>
   {{range .Services}}
   <tr><td><span class="tag">{{.Proto}}</span></td><td><code>{{.Port}}</code></td><td class="num">{{.Rate}}</td><td class="num">{{if .Total}}{{.Total}}{{else}}<span class="muted">-</span>{{end}}</td><td>{{.Comment}}</td>
-    <td class="ops"><form method="post" action="/ddos/services/{{.Proto}}-{{.Port}}/delete" data-confirm="Hapus batas {{.Proto}}/{{.Port}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>
+    <td class="ops"><a class="btn ghost ico" href="/ddos?svc={{.Proto}}-{{.Port}}#svc-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a><form method="post" action="/ddos/services/{{.Proto}}-{{.Port}}/delete" data-confirm="Hapus batas {{.Proto}}/{{.Port}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>
   {{else}}<tr><td colspan="6" class="muted">Belum ada. Semua port TCP memakai batas SYN umum.</td></tr>{{end}}
   </tbody></table></div>
-  <form class="form inline-form panel-foot" method="post" action="/ddos/services/add">
+  {{$es := ""}}{{$sk := $.Q.Get "svc"}}{{range $.Cfg.DDoS.Services}}{{if and $sk (eq (printf "%s-%s" .Proto .Port) $sk)}}{{$es = .}}{{end}}{{end}}
+  <form id="svc-form" class="form inline-form panel-foot" method="post" action="/ddos/services/add">
     <input type="hidden" name="csrf" value="{{$csrf}}">
-    <label>Protokol<select name="proto"><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
-    <label>Port<input name="port" required placeholder="443 atau 8000-8100" pattern="[0-9]{1,5}(-[0-9]{1,5})?"></label>
-    <label>Per IP / detik<input name="rate" type="number" min="1" required placeholder="TCP: koneksi baru, UDP: paket"></label>
-    <label>Total / detik<input name="total" type="number" min="0" placeholder="0"></label>
-    <label class="grow">Keterangan<input name="comment" maxlength="120"></label>
-    <button>Tambah</button>
+    {{if $es}}<input type="hidden" name="orig" value="{{$es.Proto}}-{{$es.Port}}">{{end}}
+    <label>Protokol<select name="proto"><option value="tcp">TCP</option><option value="udp" {{if and $es (eq $es.Proto "udp")}}selected{{end}}>UDP</option></select></label>
+    <label>Port<input name="port" required placeholder="443 atau 8000-8100" pattern="[0-9]{1,5}(-[0-9]{1,5})?" value="{{if $es}}{{$es.Port}}{{end}}"></label>
+    <label>Per IP / detik<input name="rate" type="number" min="1" required placeholder="TCP: koneksi baru, UDP: paket" value="{{if $es}}{{$es.Rate}}{{end}}"></label>
+    <label>Total / detik<input name="total" type="number" min="0" placeholder="0" value="{{if $es}}{{$es.Total}}{{end}}"></label>
+    <label class="grow">Keterangan<input name="comment" maxlength="120" value="{{if $es}}{{$es.Comment}}{{end}}"></label>
+    <button>{{if $es}}Simpan{{else}}Tambah{{end}}</button>{{if $es}}<a class="btn ghost" href="/ddos">Batal</a>{{end}}
   </form>
 </section>
 

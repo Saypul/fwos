@@ -53,15 +53,17 @@
   <div class="panel-head"><h2 class="panel-title">Aplikasi kustom</h2></div>
   {{with $cfg.Apps.Custom}}<div class="table-wrap flush"><table><thead><tr><th>ID</th><th>Nama</th><th>Domain</th><th>Rentang alamat</th><th></th></tr></thead>
   <tbody>{{range .}}<tr><td><code>{{.ID}}</code></td><td>{{.Name}}</td><td class="small">{{join .Domains ", "}}</td><td class="small">{{join .Networks ", "}}</td>
-    <td class="ops"><form method="post" action="/apps/custom/{{.ID}}/delete" data-confirm="Hapus aplikasi {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>{{end}}</tbody></table></div>{{end}}
-  <form class="form panel-body" method="post" action="/apps/custom"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <td class="ops"><a class="btn ghost ico" href="/apps?custom={{.ID}}#custom-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a><form method="post" action="/apps/custom/{{.ID}}/delete" data-confirm="Hapus aplikasi {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>{{end}}</tbody></table></div>{{end}}
+  {{$ea := ""}}{{$ak := $.Q.Get "custom"}}{{range $cfg.Apps.Custom}}{{if and $ak (eq .ID $ak)}}{{$ea = .}}{{end}}{{end}}
+  <form id="custom-form" class="form panel-body" method="post" action="/apps/custom"><input type="hidden" name="csrf" value="{{$csrf}}">
+    {{if $ea}}<h3>Ubah aplikasi {{$ea.ID}}</h3>{{end}}
     <div class="grid">
-      <label>ID<input name="id" required pattern="[a-z][a-z0-9_\-]{0,30}" placeholder="judi-x"></label>
-      <label>Nama<input name="name" required placeholder="Aplikasi X"></label>
-      <label class="wide">Domain <small class="muted">beserta subdomainnya, pisahkan koma</small><input name="domains" placeholder="contoh.com, cdn-contoh.net"></label>
-      <label class="wide">Rentang alamat <small class="muted">opsional, CIDR</small><input name="networks" placeholder="203.0.113.0/24"></label>
+      <label>ID {{if $ea}}<small class="muted">dipakai aturan, tetap</small>{{end}}<input name="id" required pattern="[a-z][a-z0-9_\-]{0,30}" placeholder="judi-x" {{if $ea}}value="{{$ea.ID}}" readonly{{end}}></label>
+      <label>Nama<input name="name" required placeholder="Aplikasi X" value="{{if $ea}}{{$ea.Name}}{{end}}"></label>
+      <label class="wide">Domain <small class="muted">beserta subdomainnya, pisahkan koma</small><input name="domains" placeholder="contoh.com, cdn-contoh.net" value="{{if $ea}}{{join $ea.Domains ", "}}{{end}}"></label>
+      <label class="wide">Rentang alamat <small class="muted">opsional, CIDR</small><input name="networks" placeholder="203.0.113.0/24" value="{{if $ea}}{{join $ea.Networks ", "}}{{end}}"></label>
     </div>
-    <div class="row"><button>Simpan aplikasi</button></div>
+    <div class="row"><button>Simpan aplikasi</button>{{if $ea}}<a class="btn ghost" href="/apps">Batal</a>{{end}}</div>
   </form>
 </section>
 <p class="muted small">Batasan: aplikasi yang memakai CDN bersama (Google, Facebook) bisa ikut memblokir layanan lain dari pemilik yang sama; perangkat yang masih menyimpan alamat lama di cache-nya baru terblokir setelah cache itu habis (biasanya beberapa menit).</p>

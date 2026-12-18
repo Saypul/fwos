@@ -23,13 +23,15 @@
   <div class="table-wrap flush"><table>
   <thead><tr><th>Interface</th><th class="num">Upload</th><th class="num">Download</th><th></th></tr></thead>
   <tbody>{{range .Cfg.QoS.Links}}<tr><td><b>{{.Interface}}</b></td><td class="num">{{.UploadMbit}} Mbit</td><td class="num">{{if .DownloadMbit}}{{.DownloadMbit}} Mbit{{else}}<span class="muted">tidak di-shape</span>{{end}}</td>
-    <td class="ops"><form method="post" action="/qos/links"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="interface" value="{{.Interface}}"><input type="hidden" name="delete" value="1"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>
+    <td class="ops"><a class="btn ghost ico" href="/qos?link={{.Interface}}#link-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a><form method="post" action="/qos/links"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="interface" value="{{.Interface}}"><input type="hidden" name="delete" value="1"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>
   {{else}}<tr><td colspan="4" class="muted">Belum ada link yang di-shape.</td></tr>{{end}}</tbody></table></div>
-  <form class="form inline-form panel-foot" method="post" action="/qos/links"><input type="hidden" name="csrf" value="{{$csrf}}">
-    <label>Interface<select name="interface">{{range .Cfg.Interfaces}}<option value="{{.Name}}">{{.Name}} ({{.Zone}})</option>{{end}}</select></label>
-    <label>Upload (Mbit)<input name="upload" type="number" min="1" required placeholder="45"></label>
-    <label>Download (Mbit) <small class="muted">0 = tidak</small><input name="download" type="number" min="0" placeholder="90"></label>
-    <button>Simpan</button></form>
+  {{$el := ""}}{{$lk := $.Q.Get "link"}}{{range $.Cfg.QoS.Links}}{{if and $lk (eq .Interface $lk)}}{{$el = .}}{{end}}{{end}}
+  <form id="link-form" class="form inline-form panel-foot" method="post" action="/qos/links"><input type="hidden" name="csrf" value="{{$csrf}}">
+    {{if $el}}<input type="hidden" name="orig" value="{{$el.Interface}}">{{end}}
+    <label>Interface<select name="interface">{{range .Cfg.Interfaces}}<option value="{{.Name}}" {{if and $el (eq .Name $el.Interface)}}selected{{end}}>{{.Name}} ({{.Zone}})</option>{{end}}</select></label>
+    <label>Upload (Mbit)<input name="upload" type="number" min="1" required placeholder="45" value="{{if $el}}{{$el.UploadMbit}}{{end}}"></label>
+    <label>Download (Mbit) <small class="muted">0 = tidak</small><input name="download" type="number" min="0" placeholder="90" value="{{if $el}}{{$el.DownloadMbit}}{{end}}"></label>
+    <button>Simpan</button>{{if $el}}<a class="btn ghost" href="/qos">Batal</a>{{end}}</form>
 </section>
 
 <section class="panel">
@@ -66,16 +68,18 @@
   <tbody>{{range .Cfg.QoS.Limits}}<tr class="{{if .Disabled}}off{{end}}"><td><b>{{.Name}}</b></td><td>{{join .Addresses ", "}}</td>
     <td class="num">{{if .DownloadMbit}}{{.DownloadMbit}} Mbit{{else}}-{{end}}</td><td class="num">{{if .UploadMbit}}{{.UploadMbit}} Mbit{{else}}-{{end}}</td>
     <td>{{if .PerHost}}per perangkat{{else}}bersama{{end}}</td><td class="num">{{with index $cnt "qos-limit"}}{{.Packets}}{{else}}-{{end}}</td>
-    <td class="ops"><form method="post" action="/qos/limits"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="toggle"><button class="ghost ico" title="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}" aria-label="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#{{if .Disabled}}play{{else}}pause{{end}}"/></svg></button></form>
+    <td class="ops"><a class="btn ghost ico" href="/qos?limit={{.Name}}#limit-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a><form method="post" action="/qos/limits"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="toggle"><button class="ghost ico" title="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}" aria-label="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#{{if .Disabled}}play{{else}}pause{{end}}"/></svg></button></form>
       <form method="post" action="/qos/limits"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="op" value="delete"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>
   {{else}}<tr><td colspan="7" class="muted">Belum ada batas.</td></tr>{{end}}</tbody></table></div>
-  <form class="form inline-form panel-foot" method="post" action="/qos/limits"><input type="hidden" name="csrf" value="{{$csrf}}">
-    <label>Nama<input name="name" required pattern="[a-z][a-z0-9_\-]{0,30}" placeholder="tamu"></label>
-    <label class="grow">Alamat<input name="addresses" required placeholder="10.20.0.0/24" list="objs"></label>
-    <label>Download (Mbit)<input name="download" inputmode="decimal" placeholder="5"></label>
-    <label>Upload (Mbit)<input name="upload" inputmode="decimal" placeholder="2"></label>
-    <label class="check"><input type="checkbox" name="per_host" checked> Per perangkat</label>
-    <button>Simpan</button></form>
+  {{$em := ""}}{{$mk := $.Q.Get "limit"}}{{range $.Cfg.QoS.Limits}}{{if and $mk (eq .Name $mk)}}{{$em = .}}{{end}}{{end}}
+  <form id="limit-form" class="form inline-form panel-foot" method="post" action="/qos/limits"><input type="hidden" name="csrf" value="{{$csrf}}">
+    {{if $em}}<input type="hidden" name="orig" value="{{$em.Name}}">{{end}}
+    <label>Nama<input name="name" required pattern="[a-z][a-z0-9_\-]{0,30}" placeholder="tamu" value="{{if $em}}{{$em.Name}}{{end}}"></label>
+    <label class="grow">Alamat<input name="addresses" required placeholder="10.20.0.0/24" list="objs" value="{{if $em}}{{join $em.Addresses ", "}}{{end}}"></label>
+    <label>Download (Mbit)<input name="download" inputmode="decimal" placeholder="5" value="{{if $em}}{{if $em.DownloadMbit}}{{$em.DownloadMbit}}{{end}}{{end}}"></label>
+    <label>Upload (Mbit)<input name="upload" inputmode="decimal" placeholder="2" value="{{if $em}}{{if $em.UploadMbit}}{{$em.UploadMbit}}{{end}}{{end}}"></label>
+    <label class="check"><input type="checkbox" name="per_host" {{if $em}}{{if $em.PerHost}}checked{{end}}{{else}}checked{{end}}> Per perangkat</label>
+    <button>Simpan</button>{{if $em}}<a class="btn ghost" href="/qos">Batal</a>{{end}}</form>
 </section>
 <datalist id="objs">{{range .Cfg.Objects}}<option value="{{.Name}}">{{end}}</datalist>
 {{end}}

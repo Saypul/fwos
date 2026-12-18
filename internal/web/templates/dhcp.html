@@ -63,15 +63,18 @@
   <tbody>
   {{range .Cfg.DHCP.Servers}}{{$if := .Interface}}{{range .Static}}
   <tr><td>{{$if}}</td><td><code>{{.MAC}}</code></td><td><code>{{.IP}}</code></td><td>{{.Name}}</td>
-    <td class="ops"><form method="post" action="/dhcp/static/delete" data-confirm="Hapus reservasi {{.MAC}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="mac" value="{{.MAC}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>
+    <td class="ops"><a class="btn ghost ico" href="/dhcp?static={{.MAC}}#static-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a>
+      <form method="post" action="/dhcp/static/delete" data-confirm="Hapus reservasi {{.MAC}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="mac" value="{{.MAC}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>
   {{end}}{{end}}
   </tbody></table></div>
-  <form class="form inline-form panel-foot" method="post" action="/dhcp/static">
+  {{$st := ""}}{{$sk := $.Q.Get "static"}}{{range $.Cfg.DHCP.Servers}}{{range .Static}}{{if and $sk (eq .MAC $sk)}}{{$st = .}}{{end}}{{end}}{{end}}
+  <form id="static-form" class="form inline-form panel-foot" method="post" action="/dhcp/static">
     <input type="hidden" name="csrf" value="{{$csrf}}">
-    <label>MAC<input name="mac" required placeholder="aa:bb:cc:dd:ee:ff"></label>
-    <label>IP<input name="ip" required placeholder="10.10.1.10"></label>
-    <label class="grow">Nama<input name="name" placeholder="printer"></label>
-    <button>Tambah reservasi</button>
+    {{if $st}}<input type="hidden" name="orig" value="{{$st.MAC}}">{{end}}
+    <label>MAC<input name="mac" required placeholder="aa:bb:cc:dd:ee:ff" value="{{if $st}}{{$st.MAC}}{{end}}"></label>
+    <label>IP<input name="ip" required placeholder="10.10.1.10" value="{{if $st}}{{$st.IP}}{{end}}"></label>
+    <label class="grow">Nama<input name="name" placeholder="printer" value="{{if $st}}{{$st.Name}}{{end}}"></label>
+    <button>{{if $st}}Simpan reservasi{{else}}Tambah reservasi{{end}}</button>{{if $st}}<a class="btn ghost" href="/dhcp">Batal</a>{{end}}
   </form>
 </section>
 
@@ -81,13 +84,16 @@
   <div class="table-wrap flush"><table>
   <thead><tr><th>Interface</th><th>Server DHCP</th><th></th></tr></thead>
   <tbody>{{range .Cfg.DHCP.Relays}}<tr><td>{{.Interface}}</td><td><code>{{.Server}}</code></td>
-    <td class="ops"><form method="post" action="/dhcp/relay"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="interface" value="{{.Interface}}"><input type="hidden" name="delete" value="1"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>
+    <td class="ops"><a class="btn ghost ico" href="/dhcp?relay={{.Interface}}#relay-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a>
+      <form method="post" action="/dhcp/relay"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="interface" value="{{.Interface}}"><input type="hidden" name="delete" value="1"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>
   {{else}}<tr><td colspan="3" class="muted">Tidak ada relay.</td></tr>{{end}}</tbody></table></div>
-  <form class="form inline-form panel-foot" method="post" action="/dhcp/relay">
+  {{$rl := ""}}{{$rk := $.Q.Get "relay"}}{{range $.Cfg.DHCP.Relays}}{{if and $rk (eq .Interface $rk)}}{{$rl = .}}{{end}}{{end}}
+  <form id="relay-form" class="form inline-form panel-foot" method="post" action="/dhcp/relay">
     <input type="hidden" name="csrf" value="{{$csrf}}">
-    <label>Interface<select name="interface">{{range .Cfg.Interfaces}}<option value="{{.Name}}">{{.Name}}</option>{{end}}</select></label>
-    <label>Server DHCP<input name="server" required placeholder="10.20.0.5"></label>
-    <button>Tambah relay</button>
+    {{if $rl}}<input type="hidden" name="orig" value="{{$rl.Interface}}">{{end}}
+    <label>Interface<select name="interface">{{range .Cfg.Interfaces}}<option value="{{.Name}}" {{if and $rl (eq .Name $rl.Interface)}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+    <label>Server DHCP<input name="server" required placeholder="10.20.0.5" value="{{if $rl}}{{$rl.Server}}{{end}}"></label>
+    <button>{{if $rl}}Simpan relay{{else}}Tambah relay{{end}}</button>{{if $rl}}<a class="btn ghost" href="/dhcp">Batal</a>{{end}}
   </form>
 </section>
 {{end}}

@@ -91,18 +91,20 @@
 <section class="panel">
   <div class="panel-head"><h2 class="panel-title">Status · neighbor OSPF</h2></div>
   {{if $d.OSPFStuck}}<p class="panel-note flash warn">Tetangga tertahan di ExStart/Exchange: biasanya MTU kedua sisi berbeda (MTU interface di sini tampil di langkah 2). Samakan MTU dengan router tetangga, atau centang <i>Abaikan MTU</i> di langkah 2.</p>{{end}}
-  <div class="table-wrap flush"><table><thead><tr><th>Router ID</th><th>Alamat</th><th>Interface</th><th>Status</th><th class="num">Naik</th></tr></thead>
+  <div class="table-wrap flush"><table><thead><tr><th>Router ID</th><th>Alamat</th><th>Interface</th><th>Status</th><th class="num">Naik</th><th></th></tr></thead>
   <tbody>{{range $d.OSPF}}<tr><td><code>{{.ID}}</code></td><td><code>{{.Address}}</code></td><td>{{.Interface}}</td>
-    <td>{{if hasPrefix .State "Full"}}<span class="pill ok">{{.State}}</span>{{else}}<span class="pill warn">{{.State}}</span>{{end}}</td><td class="num">{{dur .Up}}</td></tr>
-  {{else}}<tr><td colspan="5" class="muted">{{if $d.Live}}Belum ada neighbor. Cek area, interface dan rule di sisi tetangga.{{else}}OSPF belum berjalan: aktifkan, simpan, lalu Terapkan.{{end}}</td></tr>{{end}}</tbody></table></div>
+    <td>{{if hasPrefix .State "Full"}}<span class="pill ok">{{.State}}</span>{{else}}<span class="pill warn">{{.State}}</span>{{end}}</td><td class="num">{{dur .Up}}</td>
+    <td class="ops"><a class="btn ghost ico" href="/routing#ospf" title="Atur interface OSPF" aria-label="Atur interface OSPF"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a></td></tr>
+  {{else}}<tr><td colspan="6" class="muted">{{if $d.Live}}Belum ada neighbor. Cek area, interface dan rule di sisi tetangga.{{else}}OSPF belum berjalan: aktifkan, simpan, lalu Terapkan.{{end}}</td></tr>{{end}}</tbody></table></div>
 </section>
 <section class="panel">
   <div class="panel-head"><h2 class="panel-title">Status · sesi BGP</h2></div>
-  <div class="table-wrap flush"><table><thead><tr><th>Neighbor</th><th>AS</th><th>Status</th><th class="num">Prefix masuk</th><th class="num">Keluar</th><th>Sejak</th></tr></thead>
+  <div class="table-wrap flush"><table><thead><tr><th>Neighbor</th><th>AS</th><th>Status</th><th class="num">Prefix masuk</th><th class="num">Keluar</th><th>Sejak</th><th></th></tr></thead>
   <tbody>{{range $d.BGP}}<tr><td><code>{{.Address}}</code>{{with .Desc}} <small class="muted">{{.}}</small>{{end}}</td><td>{{.RemoteAS}}</td>
     <td>{{if eq .State "Established"}}<span class="pill ok">Established</span>{{else}}<span class="pill bad">{{.State}}</span>{{end}}</td>
-    <td class="num">{{.Received}}</td><td class="num">{{.Sent}}</td><td>{{.Uptime}}</td></tr>
-  {{else}}<tr><td colspan="6" class="muted">{{if $d.Live}}Belum ada sesi.{{else}}BGP belum berjalan: isi AS lokal dan neighbor, simpan, lalu Terapkan.{{end}}</td></tr>{{end}}</tbody></table></div>
+    <td class="num">{{.Received}}</td><td class="num">{{.Sent}}</td><td>{{.Uptime}}</td>
+    <td class="ops"><a class="btn ghost ico" href="/routing?neighbor={{.Address}}#neighbors" title="Edit neighbor" aria-label="Edit neighbor"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a></td></tr>
+  {{else}}<tr><td colspan="7" class="muted">{{if $d.Live}}Belum ada sesi.{{else}}BGP belum berjalan: isi AS lokal dan neighbor, simpan, lalu Terapkan.{{end}}</td></tr>{{end}}</tbody></table></div>
 </section>
 </div>
 <p class="muted small">Dari console: <code>vtysh -c "show ip route"</code>, <code>vtysh -c "show bgp summary"</code>, <code>vtysh -c "show ip ospf neighbor"</code>.</p>

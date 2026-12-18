@@ -49,7 +49,18 @@ func (s *Server) fleetAdd(w http.ResponseWriter, r *http.Request) {
 	f := r.PostFormValue
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	st, err := s.fleet.Add(ctx, fleet.Device{Name: strings.TrimSpace(f("name")), URL: f("url"), Token: strings.TrimSpace(f("token"))})
+	dev := fleet.Device{Name: strings.TrimSpace(f("name")), URL: f("url"), Token: strings.TrimSpace(f("token"))}
+	if orig := f("orig"); orig != "" {
+		d, st, err := s.fleet.Update(ctx, orig, dev)
+		if err != nil {
+			redirect(w, r, "/fleet", "err", err.Error())
+			return
+		}
+		s.emit("fleet", "info", "", "Perangkat "+d.Name+" diubah", "Oleh "+who(r)+"; sidik jari sertifikat "+d.Fingerprint)
+		redirect(w, r, "/fleet", "msg", fmt.Sprintf("%s (%s, versi %s) disimpan. Sidik jari sertifikat: %s", d.Name, st.Hostname, st.Version, d.Fingerprint))
+		return
+	}
+	st, err := s.fleet.Add(ctx, dev)
 	if err != nil {
 		redirect(w, r, "/fleet", "err", err.Error())
 		return

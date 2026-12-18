@@ -98,6 +98,17 @@ func (s *Server) feedSave(w http.ResponseWriter, r *http.Request) {
 		if name == "" || u == "" {
 			return fmt.Errorf("nama dan URL feed wajib diisi")
 		}
+		if orig := r.PostFormValue("orig"); orig != "" {
+			i := slices.IndexFunc(c.Blocklist.Feeds, func(f config.Feed) bool { return f.Name == orig })
+			if i < 0 {
+				return fmt.Errorf("feed %q tidak ada", orig)
+			}
+			if name != orig && slices.ContainsFunc(c.Blocklist.Feeds, func(f config.Feed) bool { return f.Name == name }) {
+				return fmt.Errorf("feed %q sudah ada", name)
+			}
+			c.Blocklist.Feeds[i].Name, c.Blocklist.Feeds[i].URL = name, u
+			return nil
+		}
 		if slices.ContainsFunc(c.Blocklist.Feeds, func(f config.Feed) bool { return f.Name == name }) {
 			return fmt.Errorf("feed %q sudah ada", name)
 		}

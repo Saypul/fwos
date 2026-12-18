@@ -100,8 +100,8 @@ func (s *Server) qosPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) qosLink(w http.ResponseWriter, r *http.Request) {
 	s.mutate(w, r, "/qos", func(c *config.Config) error {
-		name := r.PostFormValue("interface")
-		c.QoS.Links = slices.DeleteFunc(c.QoS.Links, func(l config.QoSLink) bool { return l.Interface == name })
+		name, orig := r.PostFormValue("interface"), r.PostFormValue("orig")
+		c.QoS.Links = slices.DeleteFunc(c.QoS.Links, func(l config.QoSLink) bool { return l.Interface == name || l.Interface == orig })
 		if r.PostFormValue("delete") != "" {
 			return nil
 		}
@@ -183,7 +183,15 @@ func (s *Server) qosLimit(w http.ResponseWriter, r *http.Request) {
 			return fmt.Errorf("kecepatan harus angka (Mbit)")
 		}
 		l := config.QoSLimit{Name: name, Addresses: fields(f("addresses")), DownloadMbit: down, UploadMbit: up, PerHost: checked(r, "per_host")}
+		if orig := f("orig"); orig != "" && orig != name {
+			j := slices.IndexFunc(c.QoS.Limits, func(x config.QoSLimit) bool { return x.Name == orig })
+			if i >= 0 || j < 0 {
+				return fmt.Errorf("batas %q sudah ada atau %q tidak ada", name, orig)
+			}
+			i = j
+		}
 		if i >= 0 {
+			l.Disabled = c.QoS.Limits[i].Disabled
 			c.QoS.Limits[i] = l
 		} else {
 			c.QoS.Limits = append(c.QoS.Limits, l)

@@ -38,6 +38,7 @@
   <td class="mono">{{or .Status.Endpoint "-"}}</td>
   <td class="num">{{bytes .Status.Rx}}</td><td class="num">{{bytes .Status.Tx}}</td>
   <td class="ops">
+    <a class="btn ghost ico" href="/wireguard?peer={{.Name}}#peer-edit" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a>
     <form method="post" action="/wireguard/peers/{{.Name}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost ico" title="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}" aria-label="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#{{if .Disabled}}play{{else}}pause{{end}}"/></svg></button></form>
     <form method="post" action="/wireguard/peers/{{.Name}}/delete" data-confirm="Hapus peer {{.Name}}? Perangkat itu tidak akan bisa terhubung lagi."><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form>
   </td>
@@ -45,6 +46,21 @@
 {{else}}<tr><td colspan="8" class="muted">Belum ada peer.</td></tr>{{end}}
 </tbody></table></div>
 </section>
+
+{{$ep := ""}}{{$pk := $.Q.Get "peer"}}{{range $.Cfg.WireGuard.Peers}}{{if and $pk (eq .Name $pk)}}{{$ep = .}}{{end}}{{end}}
+{{if $ep}}
+<section class="panel" id="peer-edit">
+  <div class="panel-head"><h2 class="panel-title">Ubah peer {{$ep.Name}}</h2><span class="muted small">alamat <code>{{$ep.Address}}</code> dan kunci tetap; untuk mengganti kunci, hapus lalu tambah lagi</span></div>
+  <form class="form panel-body" method="post" action="/wireguard/peers/{{$ep.Name}}/edit"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <label class="wide">Jaringan di belakang perangkat <small class="muted">opsional, untuk site-to-site; pisahkan koma</small><input name="networks" value="{{join $ep.Networks ", "}}" placeholder="192.168.50.0/24"></label>
+      <label>Keepalive (detik) <small class="muted">0 = mati; 25 bila di balik NAT</small><input name="keepalive" type="number" min="0" max="3600" value="{{$ep.Keepalive}}"></label>
+      <label class="wide">Keterangan<input name="comment" maxlength="120" value="{{$ep.Comment}}"></label>
+    </div>
+    <div class="row"><button>Simpan</button><a class="btn ghost" href="/wireguard">Batal</a></div>
+  </form>
+</section>
+{{end}}
 
 <details class="card fold">
 <summary><h2>Tambah peer</h2><svg class="i chev" aria-hidden="true"><use href="/static/icons.svg#chev"/></svg></summary>

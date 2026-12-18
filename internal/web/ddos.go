@@ -163,6 +163,14 @@ func (s *Server) ddosServiceAdd(w http.ResponseWriter, r *http.Request) {
 		if svc.Port == "" || svc.Rate == 0 {
 			return fmt.Errorf("port dan batas per IP wajib diisi")
 		}
+		if orig := r.PostFormValue("orig"); orig != "" {
+			i := slices.IndexFunc(c.DDoS.Services, func(x config.DDoSService) bool { return x.Proto+"-"+x.Port == orig })
+			if i < 0 {
+				return fmt.Errorf("layanan %s tidak ada", orig)
+			}
+			c.DDoS.Services[i] = svc
+			return nil
+		}
 		c.DDoS.Services = append(c.DDoS.Services, svc)
 		return nil
 	})

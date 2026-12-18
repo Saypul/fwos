@@ -429,6 +429,7 @@ type page struct {
 	Msg, Err string
 	Cfg      *config.Config
 	Data     any
+	Q        url.Values // query parameters: which item an edit form is for
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, c *config.Config, data any) {
@@ -437,7 +438,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, c *
 		csrf, user, role = sess.csrf, sess.user, sess.role
 	}
 	p := page{Page: name, CSRF: csrf, Cfg: c, Data: data,
-		Msg: r.URL.Query().Get("msg"), Err: r.URL.Query().Get("err")}
+		Msg: r.URL.Query().Get("msg"), Err: r.URL.Query().Get("err"), Q: r.URL.Query()}
 	if c != nil {
 		p.Hostname = c.System.Hostname
 	}

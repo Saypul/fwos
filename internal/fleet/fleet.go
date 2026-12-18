@@ -157,6 +157,49 @@ func (m *Manager) Add(ctx context.Context, d Device) (Status, error) {
 }
 
 // Remove forgets a device.
+// Update replaces device orig with d: an empty token keeps the stored
+// one, a new URL pins that host's certificate again. The device must
+// answer the API with the new settings.
+func (m *Manager) Update(ctx context.Context, orig string, d Device) (Device, Status, error) {
+	old, ok := m.device(orig)
+	if !ok {
+		return d, Status{}, fmt.Errorf("perangkat %s tidak ada", orig)
+	}
+	var err error
+	if d.URL, err = NormalizeURL(d.URL); err != nil {
+		return d, Status{}, err
+	}
+	if d.Name == "" || strings.ContainsAny(d.Name, " /\\\"'<>") || len(d.Name) > 40 {
+		return d, Status{}, errors.New("nama perangkat: huruf, angka, - atau _ (maks 40)")
+	}
+	if _, dup := m.device(d.Name); dup && d.Name != orig {
+		return d, Status{}, fmt.Errorf("perangkat %s sudah ada", d.Name)
+	}
+	if d.Token == "" {
+		d.Token = old.Token
+	}
+	d.Fingerprint, d.Added = old.Fingerprint, old.Added
+	if d.URL != old.URL {
+		if d.Fingerprint, err = Fingerprint(ctx, d.URL); err != nil {
+			return d, Status{}, err
+		}
+	}
+	st := m.poll(ctx, d)
+	if !st.Online {
+		return d, st, fmt.Errorf("perangkat menolak pengaturan baru: %s", st.Error)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.devices {
+		if m.devices[i].Name == orig {
+			m.devices[i] = d
+		}
+	}
+	delete(m.status, orig)
+	m.status[d.Name] = st
+	return d, st, m.save()
+}
+
 func (m *Manager) Remove(name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

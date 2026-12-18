@@ -160,6 +160,14 @@ func (s *Server) wireguardPeerOp(w http.ResponseWriter, r *http.Request) {
 			c.WireGuard.Peers = slices.Delete(c.WireGuard.Peers, i, i+1)
 		case "toggle":
 			c.WireGuard.Peers[i].Disabled = !c.WireGuard.Peers[i].Disabled
+		case "edit":
+			// Key and tunnel address stay: they identify the device.
+			ka, err := formInt(r, "keepalive", 0)
+			if err != nil {
+				return err
+			}
+			p := &c.WireGuard.Peers[i]
+			p.Networks, p.Keepalive, p.Comment = fields(r.PostFormValue("networks")), ka, strings.TrimSpace(r.PostFormValue("comment"))
 		default:
 			return fmt.Errorf("operasi %q tidak dikenal", op)
 		}

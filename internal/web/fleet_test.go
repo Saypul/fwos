@@ -94,6 +94,26 @@ func TestFleet(t *testing.T) {
 	if _, st := srvA.fleet.Devices(); !st["cabang"].Online || len(events) != 1 {
 		t.Errorf("after re-pin: %+v events %v", st["cabang"], events)
 	}
+	// Edit: rename keeping the token, then a new token; a bad one is refused.
+	page = body(t)(clA.Get(tsA.URL + "/fleet?device=cabang-ro"))
+	if !strings.Contains(page, "Ubah perangkat cabang-ro") || !strings.Contains(page, `name="orig" value="cabang-ro"`) || strings.Contains(page, roTok) {
+		t.Error("edit form not filled (or token shown)")
+	}
+	fp := func(name string) string { d, _ := srvA.fleet.Device(name); return d.Fingerprint }
+	old := fp("cabang-ro")
+	if page := post("/fleet", url.Values{"orig": {"cabang-ro"}, "name": {"cabang-pantau"}, "url": {tsB.URL}}); !strings.Contains(page, "cabang-pantau") || !strings.Contains(page, "disimpan") {
+		t.Errorf("rename: %.300s", page[strings.Index(page, "flash"):])
+	}
+	if _, ok := srvA.fleet.Device("cabang-ro"); ok || fp("cabang-pantau") != old {
+		t.Error("rename kept the old entry or changed the pinned certificate")
+	}
+	if page := post("/fleet", url.Values{"orig": {"cabang-pantau"}, "name": {"cabang-pantau"}, "url": {tsB.URL}, "token": {"bnt_salah"}}); !strings.Contains(page, "menolak") {
+		t.Error("bad token accepted on edit")
+	}
+	post("/fleet", url.Values{"orig": {"cabang-pantau"}, "name": {"cabang-pantau"}, "url": {tsB.URL}, "token": {opTok}})
+	if d, _ := srvA.fleet.Device("cabang-pantau"); d.Token != opTok {
+		t.Error("new token not stored")
+	}
 	// Only admins see the fleet.
 	if !strings.Contains(strings.Join(adminOnly, " "), "/fleet") {
 		t.Error("fleet is not admin-only")
