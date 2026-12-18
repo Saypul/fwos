@@ -49,6 +49,7 @@ const (
 	ovpnUnit     = "fwos-openvpn"
 	aptConf      = "etc/apt/apt.conf.d/52fwos-auto-upgrades"
 	snmpConf     = "etc/fwos/snmpd.conf"
+	appsRules    = "etc/fwos/suricata-apps.rules"
 	frrConf      = "etc/frr/frr.conf"
 	frrDaemons   = "etc/frr/daemons"
 	frrUnit      = "frr"
@@ -95,7 +96,7 @@ func (a *Applier) pendingPath() string   { return a.p("etc/fwos/rollback/pending
 
 // installed lists the system files fwos owns, relative to Root.
 func (a *Applier) installed() ([]string, error) {
-	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf, qosScript, haConf, ctdConf, ipsecConf, ipsecSecrets, ovpnConf, aptConf, snmpConf, frrConf, frrDaemons, networkdDrop}
+	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf, qosScript, haConf, ctdConf, ipsecConf, ipsecSecrets, ovpnConf, aptConf, snmpConf, frrConf, frrDaemons, networkdDrop, appsRules}
 	nd, err := filepath.Glob(a.p("etc/systemd/network/" + render.NetworkdPrefix + "*"))
 	if err != nil {
 		return nil, err
@@ -137,6 +138,8 @@ func target(name string) string {
 		return aptConf
 	case name == render.SNMPConf:
 		return snmpConf
+	case name == render.AppsRules:
+		return appsRules
 	case name == render.FRRConf:
 		return frrConf
 	case name == render.FRRDaemons:
@@ -517,6 +520,12 @@ func (a *Applier) activateDNS(prev string) error {
 	}
 	if string(cur) != prev {
 		return a.Run("systemctl", "restart", dnsUnit)
+	}
+	// The ruleset was reloaded, emptying the application sets; clear
+	// dnsmasq's cache so every next lookup goes upstream and refills them
+	// (dnsmasq 2.91 also refills from its cache, older ones do not).
+	if strings.Contains(string(cur), "nftset=") {
+		a.Run("systemctl", "kill", "-s", "HUP", dnsUnit)
 	}
 	return nil
 }

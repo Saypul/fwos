@@ -74,6 +74,9 @@ func Dnsmasq(c *config.Config) string {
 		if d.Filter.Enabled {
 			line("conf-file=%s", DNSFilterFile)
 		}
+		for _, l := range appsDnsmasq(c) {
+			line("%s", l)
+		}
 	} else {
 		line("port=0")
 	}

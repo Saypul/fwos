@@ -430,6 +430,20 @@ Menu **Layanan → SNMP** atau `snmp:` (`zones`, `allow`, `location`, `contact`,
 
 **Sistem → Update → Paket sistem** menampilkan paket Debian yang bisa di-update (update keamanan ditandai), dicek otomatis setiap hari dengan notifikasi bila ada update keamanan baru atau firewall perlu reboot. Tombol **Pasang update keamanan** (`unattended-upgrade`) atau **Pasang semua** berjalan di latar belakang; ada tombol **Reboot**. `system.auto_security_updates: true` memasang update keamanan otomatis setiap hari (`/etc/apt/apt.conf.d/52fwos-auto-upgrades`); firewall tidak pernah reboot sendiri.
 
+## Kontrol aplikasi
+
+Menu **Firewall → Kontrol aplikasi** atau `apps:`. Aturan memilih zona, aplikasi dari katalog (media sosial, pesan, video & musik, game, BitTorrent, DNS terenkripsi) atau aplikasi kustom (`apps.custom`: domain dan/atau CIDR), dan opsional jadwal (`days: [mon..sun]`, `from`/`to` HH:MM, boleh melewati tengah malam):
+
+```yaml
+apps:
+  rules:
+    - { name: jam-kerja, zones: [lan], apps: [tiktok, youtube, games, doh], days: [mon, tue, wed, thu, fri], from: "08:00", to: "17:00" }
+  custom:
+    - { id: judi-x, name: Judi X, domains: [judi-x.example] }
+```
+
+Cara kerja: dnsmasq memasukkan alamat hasil resolve domain aplikasi ke set nftables (`nftset=`, timeout 6 jam), dan chain `apps` (sebelum chain forward utama, jadi koneksi yang sedang berjalan ikut diputus saat jadwal mulai) menolak trafik ke set itu, TCP dan UDP/QUIC. Rentang alamat tetap (mis. Telegram) diblokir langsung. BitTorrent dikenali Suricata dari protokolnya, jadi butuh IDS mode `ips` di zona itu. Zona harus memakai DNS firewall (`dns.zones`); aktifkan `dns.force` dan blokir juga aplikasi `doh` agar tidak mudah dilewati. Batasan: layanan di CDN bersama bisa ikut terblokir, dan perangkat yang masih menyimpan alamat lama di cache-nya baru terblokir setelah cache itu habis.
+
 ## SSL inspection
 
 Menu **Firewall → SSL inspection** atau `tls_inspect:` di `config.yaml` (`zones`, `bypass`, `block_urls`, `block_quic`, `log_urls`). HTTPS (TCP 443) dari zona klien dibelokkan ke proxy di firewall (port 8083). Proxy membaca SNI; domain `bypass` dan koneksi tanpa SNI diteruskan apa adanya tanpa dekripsi. Selebihnya, proxy menampilkan sertifikat yang ditandatangani CA Bentara (`/etc/fwos/tlsinspect/ca.crt`, unduh dari panel, pasang di klien lewat GPO/MDM) dan menyambung ke **IP tujuan asli** sambil memverifikasi sertifikat asli situs, sehingga SNI palsu tidak bisa dipakai untuk menembus tujuan lain. Di dalam proxy berlaku `block_urls` (domain atau domain/awalan-path), filter DNS dan blokir manual, dengan halaman blokir yang tampil benar di HTTPS. `block_quic` menolak UDP 443 agar browser memakai TCP. Tamu captive portal baru diinspeksi setelah masuk.
@@ -610,6 +624,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] Kontrol aplikasi per zona dengan jadwal
 - [x] Routing dinamis OSPF dan BGP (FRR)
 - [x] RADIUS untuk login panel dan captive portal
 - [x] Policy-based routing (per zona/alamat/port, failover atau strict)

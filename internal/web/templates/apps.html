@@ -1,0 +1,66 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}{{$cnt := $d.Counters}}{{$e := $d.Edit}}{{$cfg := .Cfg}}
+<div class="page-head">
+  <div>
+    <h1>Kontrol aplikasi</h1>
+    <p class="muted">Blokir aplikasi per zona, selalu atau pada jam tertentu. Firewall mengenali aplikasi dari domain yang di-resolve klien lewat DNS firewall, rentang alamat tetap, dan untuk BitTorrent dari protokolnya (IDS mode IPS). Koneksi yang sudah berjalan ikut diputus saat jadwal mulai.</p>
+  </div>
+</div>
+{{if and $cfg.Apps.Rules (not $cfg.DNS.Force)}}<p class="flash warn">Aktifkan <b>paksa DNS</b> di <a href="/dns">DNS &amp; filter</a> agar klien tidak bisa melewati kontrol aplikasi dengan DNS lain, dan tambahkan aplikasi <b>DNS terenkripsi</b> ke aturan.</p>{{end}}
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Aturan</h2></div>
+  <div class="table-wrap flush"><table><thead><tr><th>Nama</th><th>Zona</th><th>Aplikasi</th><th>Waktu</th><th class="num">Diblokir</th><th></th></tr></thead>
+  <tbody>{{range $cfg.Apps.Rules}}<tr class="{{if .Disabled}}off{{end}}">
+    <td><b>{{.Name}}</b></td><td>{{join .Zones ", "}}</td>
+    <td>{{range $i, $a := .Apps}}{{if $i}}, {{end}}{{or (index $d.Names $a) $a}}{{end}}</td>
+    <td>{{if .Days}}{{range $i, $x := .Days}}{{if $i}} {{end}}{{index $d.DayNames $x}}{{end}}{{else}}setiap hari{{end}}{{if .From}} · {{.From}}–{{.To}}{{else}} · sepanjang hari{{end}}</td>
+    <td class="num">{{with index $cnt (printf "app-%s" .Name)}}{{.Packets}}{{else}}-{{end}}</td>
+    <td class="ops">
+      <a class="btn ghost" href="/apps?edit={{.Name}}#rule-form">Edit</a>
+      <form method="post" action="/apps/rules/{{.Name}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
+      <form method="post" action="/apps/rules/{{.Name}}/delete" data-confirm="Hapus aturan {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>
+    </td></tr>
+  {{else}}<tr><td colspan="6" class="muted">Belum ada aturan.</td></tr>{{end}}</tbody></table></div>
+</section>
+
+<form id="rule-form" class="card form" method="post" action="/apps/rules">
+  <h2>{{if $e.Name}}Ubah aturan {{$e.Name}}{{else}}Tambah aturan{{end}}</h2>
+  <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="orig" value="{{$e.Name}}">
+  <div class="grid">
+    <label>Nama<input name="name" required pattern="[a-z][a-z0-9_\-]{0,30}" value="{{$e.Name}}" placeholder="jam-kerja"></label>
+    <fieldset class="wide"><legend>Untuk zona</legend>{{range $cfg.DNS.Zones}}<label class="check"><input type="checkbox" name="zones" value="{{.}}" {{if has $e.Zones .}}checked{{end}}> {{.}}</label>{{else}}<span class="muted">Aktifkan dulu DNS firewall untuk zona klien di <a href="/dns">DNS &amp; filter</a>.</span>{{end}}</fieldset>
+  </div>
+  {{range $d.Catalog}}
+  <fieldset class="app-group"><legend>{{.Category}}</legend>
+    {{range .Apps}}<label class="check" title="{{join .Domains ", "}}"><input type="checkbox" name="apps" value="{{.ID}}" {{if has $e.Apps .ID}}checked{{end}}> {{.Name}}{{if .Suricata}} <small class="muted">(butuh IPS)</small>{{end}}</label>{{end}}
+  </fieldset>
+  {{end}}
+  <fieldset class="app-group app-sched"><legend>Jadwal <small class="muted">kosongkan jam untuk sepanjang hari; jam selesai lebih awal = melewati tengah malam</small></legend>
+    <div class="row">{{range $d.Days}}<label class="check"><input type="checkbox" name="days" value="{{.}}" {{if or (not $e.Days) (has $e.Days .)}}checked{{end}}> {{index $d.DayNames .}}</label>{{end}}</div>
+    <div class="sched-time">
+      <label>Dari<input name="from" type="time" value="{{$e.From}}"></label>
+      <label>Sampai<input name="to" type="time" value="{{$e.To}}"></label>
+    </div>
+  </fieldset>
+  <div class="row"><label class="check"><input type="checkbox" name="disabled" {{if $e.Disabled}}checked{{end}}> Nonaktif</label></div>
+  <div class="row"><button>Simpan</button>{{if $e.Name}}<a class="btn ghost" href="/apps">Batal</a>{{end}}</div>
+</form>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Aplikasi kustom</h2></div>
+  {{with $cfg.Apps.Custom}}<div class="table-wrap flush"><table><thead><tr><th>ID</th><th>Nama</th><th>Domain</th><th>Rentang alamat</th><th></th></tr></thead>
+  <tbody>{{range .}}<tr><td><code>{{.ID}}</code></td><td>{{.Name}}</td><td class="small">{{join .Domains ", "}}</td><td class="small">{{join .Networks ", "}}</td>
+    <td class="ops"><form method="post" action="/apps/custom/{{.ID}}/delete" data-confirm="Hapus aplikasi {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form></td></tr>{{end}}</tbody></table></div>{{end}}
+  <form class="form panel-body" method="post" action="/apps/custom"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <label>ID<input name="id" required pattern="[a-z][a-z0-9_\-]{0,30}" placeholder="judi-x"></label>
+      <label>Nama<input name="name" required placeholder="Aplikasi X"></label>
+      <label class="wide">Domain <small class="muted">beserta subdomainnya, pisahkan koma</small><input name="domains" placeholder="contoh.com, cdn-contoh.net"></label>
+      <label class="wide">Rentang alamat <small class="muted">opsional, CIDR</small><input name="networks" placeholder="203.0.113.0/24"></label>
+    </div>
+    <div class="row"><button>Simpan aplikasi</button></div>
+  </form>
+</section>
+<p class="muted small">Batasan: aplikasi yang memakai CDN bersama (Google, Facebook) bisa ikut memblokir layanan lain dari pemilik yang sama; perangkat yang masih menyimpan alamat lama di cache-nya baru terblokir setelah cache itu habis (biasanya beberapa menit).</p>
+{{end}}

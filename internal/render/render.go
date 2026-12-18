@@ -84,6 +84,9 @@ func All(c *config.Config, sec *wireguard.Secrets) (Files, error) {
 	}
 	if c.IDS.Enabled {
 		files[IDSConf], files[IDSEnv], files[IDSDrop] = Suricata(c)
+		if r := AppsSuricata(c); r != "" {
+			files[AppsRules] = r
+		}
 	}
 	return files, nil
 }
@@ -232,6 +235,8 @@ func Nftables(c *config.Config) (string, error) {
 	// and works whether or not the table already exists.
 	b.WriteString("table inet fwos {}\ndelete table inet fwos\n\ntable inet fwos {\n")
 	b.WriteString(w.sets.String())
+	appSets, appChain := appsNft(c)
+	b.WriteString(appSets)
 
 	b.WriteString("\tchain prerouting {\n\t\ttype filter hook prerouting priority raw; policy accept;\n")
 	b.WriteString(pre.String())
@@ -246,6 +251,7 @@ func Nftables(c *config.Config) (string, error) {
 	b.WriteString(insNat)
 	b.WriteString(qosChain)
 	b.WriteString(pbrChains)
+	b.WriteString(appChain)
 
 	b.WriteString(`	chain input {
 		type filter hook input priority filter; policy drop;

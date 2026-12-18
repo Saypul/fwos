@@ -22,6 +22,10 @@ func Suricata(c *config.Config) (yaml, env, drop string) {
 	// block replaces the whole stock block, dropping HTTP_SERVERS & co.
 	// that most rules depend on.
 	b.WriteString("default-rule-path: /var/lib/suricata/rules\nrule-files:\n  - suricata.rules\n")
+	if r := AppsSuricata(c); r != "" {
+		// The file is listed with its apps so a change restarts Suricata.
+		fmt.Fprintf(&b, "  - %s # apps: %s\n", AppsRulesPath, strings.Join(c.UsedApps(), ","))
+	}
 	if d.Mode == "ips" {
 		// fail-open: if Suricata falls behind, packets pass rather than the
 		// whole network stalling.

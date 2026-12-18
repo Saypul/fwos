@@ -19,6 +19,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"fwos/internal/apps"
 )
 
 type Config struct {
@@ -49,6 +51,67 @@ type Config struct {
 	SNMP       SNMP        `yaml:"snmp,omitempty"`
 	RADIUS     RADIUS      `yaml:"radius,omitempty"`
 	Routing    Routing     `yaml:"routing,omitempty"`
+	Apps       Apps        `yaml:"apps,omitempty"`
+}
+
+// Apps blocks applications for client zones: the addresses their domains
+// resolve to through the firewall's DNS (so the zones must use it, ideally
+// with dns.force), fixed ranges, and for some protocols Suricata in IPS
+// mode. Rules may apply on a schedule.
+type Apps struct {
+	Rules  []AppRule   `yaml:"rules,omitempty"`
+	Custom []CustomApp `yaml:"custom,omitempty"`
+}
+
+type AppRule struct {
+	Name  string   `yaml:"name"`
+	Zones []string `yaml:"zones"`
+	Apps  []string `yaml:"apps"`
+	// Days (mon..sun) and From/To ("08:00") limit the rule in time;
+	// empty = always. To before From spans midnight.
+	Days     []string `yaml:"days,omitempty"`
+	From     string   `yaml:"from,omitempty"`
+	To       string   `yaml:"to,omitempty"`
+	Disabled bool     `yaml:"disabled,omitempty"`
+}
+
+// CustomApp is an application defined by its domains and address ranges.
+type CustomApp struct {
+	ID       string   `yaml:"id"`
+	Name     string   `yaml:"name"`
+	Domains  []string `yaml:"domains,omitempty"`
+	Networks []string `yaml:"networks,omitempty"`
+}
+
+// Weekdays are the day names of app rules, Monday first.
+var Weekdays = []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
+
+// App returns a catalog or custom application.
+func (c *Config) App(id string) (apps.App, bool) {
+	for _, a := range c.Apps.Custom {
+		if a.ID == id {
+			return apps.App{ID: a.ID, Name: a.Name, Category: "Kustom", Domains: a.Domains, Networks: a.Networks}, true
+		}
+	}
+	a, ok := apps.Catalog[id]
+	return a, ok
+}
+
+// UsedApps lists the applications of enabled rules, sorted.
+func (c *Config) UsedApps() []string {
+	var ids []string
+	for _, r := range c.Apps.Rules {
+		if r.Disabled {
+			continue
+		}
+		for _, id := range r.Apps {
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // Routing is dynamic routing with FRR: OSPF inside the network, BGP with
@@ -1352,6 +1415,7 @@ func (c *Config) Validate() error {
 	c.validateSNMP(add, zones)
 	c.validateRADIUS(add)
 	c.validateRouting(add)
+	c.validateApps(add, zones)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
@@ -2774,6 +2838,79 @@ func (c *Config) validateRouting(add func(string, ...any)) {
 		}
 		if n.MaxPrefixes < 0 {
 			add("%s: max_prefixes must be positive", where)
+		}
+	}
+}
+
+var clockRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+
+func (c *Config) validateApps(add func(string, ...any), zones map[string]bool) {
+	ids := map[string]bool{}
+	for _, a := range c.Apps.Custom {
+		where := "apps.custom " + a.ID
+		if !nameRe.MatchString(a.ID) || ids[a.ID] {
+			add("%s: id invalid or duplicated", where)
+		}
+		if _, builtin := apps.Catalog[a.ID]; builtin {
+			add("%s: id taken by the built-in catalog", where)
+		}
+		ids[a.ID] = true
+		if !commentRe.MatchString(a.Name) || a.Name == "" {
+			add("%s: name required, plain text", where)
+		}
+		if len(a.Domains) == 0 && len(a.Networks) == 0 {
+			add("%s: list domains or networks", where)
+		}
+		for _, d := range a.Domains {
+			if !ValidDomain(d) || !strings.Contains(d, ".") {
+				add("%s: %q is not a domain", where, d)
+			}
+		}
+		for _, n := range a.Networks {
+			if _, err := ParsePrefix(n); err != nil {
+				add("%s: %q: %v", where, n, err)
+			}
+		}
+	}
+	names := map[string]bool{}
+	for _, r := range c.Apps.Rules {
+		where := "apps rule " + r.Name
+		if !nameRe.MatchString(r.Name) || names[r.Name] {
+			add("%s: name invalid or duplicated", where)
+		}
+		names[r.Name] = true
+		if len(r.Zones) == 0 || len(r.Apps) == 0 {
+			add("%s: choose zones and applications", where)
+		}
+		needDNS, needIPS := false, false
+		for _, id := range r.Apps {
+			a, ok := c.App(id)
+			if !ok {
+				add("%s: unknown application %q", where, id)
+				continue
+			}
+			needDNS = needDNS || len(a.Domains) > 0
+			needIPS = needIPS || len(a.Suricata) > 0
+		}
+		for _, z := range r.Zones {
+			if !zones[z] {
+				add("%s: unknown zone %q", where, z)
+				continue
+			}
+			if needDNS && !slices.Contains(c.DNS.Zones, z) {
+				add("%s: zone %q must use the firewall's DNS (dns.zones) so application domains can be recognised", where, z)
+			}
+			if needIPS && !r.Disabled && (!c.IDS.Enabled || c.IDS.Mode != "ips" || !slices.Contains(c.IDS.Zones, z)) {
+				add("%s: protocol detection (BitTorrent) needs IDS in ips mode on zone %q", where, z)
+			}
+		}
+		for _, d := range r.Days {
+			if !slices.Contains(Weekdays, d) {
+				add("%s: day %q (mon..sun)", where, d)
+			}
+		}
+		if (r.From == "") != (r.To == "") || (r.From != "" && (!clockRe.MatchString(r.From) || !clockRe.MatchString(r.To) || r.From == r.To)) {
+			add("%s: from/to must both be HH:MM and differ", where)
 		}
 	}
 }

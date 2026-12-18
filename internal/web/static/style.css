@@ -430,3 +430,7 @@ td.ops { white-space: nowrap; }
 .portal-msg { white-space: pre-line; }
 .blocked-card .form { margin-top: 16px; }
 code.voucher { font-size: 15px; letter-spacing: .08em; }
+.form .app-group { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.app-sched > .row { flex-basis: 100%; }
+.sched-time { display: flex; flex-wrap: wrap; gap: 12px 16px; flex-basis: 100%; }
+.sched-time label { flex: 0 1 180px; }
