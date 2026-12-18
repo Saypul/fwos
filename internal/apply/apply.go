@@ -5,6 +5,8 @@ package apply
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,6 +48,10 @@ const (
 	ovpnConf     = "etc/fwos/openvpn/server.conf"
 	ovpnUnit     = "fwos-openvpn"
 	aptConf      = "etc/apt/apt.conf.d/52fwos-auto-upgrades"
+	snmpConf     = "etc/fwos/snmpd.conf"
+	snmpUnit     = "fwos-snmpd"
+	// SNMPSecretFile holds the community and v3 passwords (JSON).
+	SNMPSecretFile = "etc/fwos/snmp-secret.json"
 	// IPsecPSKFile holds the pre-shared keys by tunnel name (JSON).
 	IPsecPSKFile = "etc/fwos/ipsec-psk.json"
 )
@@ -83,7 +89,7 @@ func (a *Applier) pendingPath() string   { return a.p("etc/fwos/rollback/pending
 
 // installed lists the system files fwos owns, relative to Root.
 func (a *Applier) installed() ([]string, error) {
-	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf, qosScript, haConf, ctdConf, ipsecConf, ipsecSecrets, ovpnConf, aptConf}
+	files := []string{"etc/fwos/nftables.nft", "etc/sysctl.d/90-fwos.conf", "etc/fwos/running.yaml", wgConf, idsConf, idsEnv, idsDrop, dnsConf, ntpConf, qosScript, haConf, ctdConf, ipsecConf, ipsecSecrets, ovpnConf, aptConf, snmpConf}
 	nd, err := filepath.Glob(a.p("etc/systemd/network/" + render.NetworkdPrefix + "*"))
 	if err != nil {
 		return nil, err
@@ -123,6 +129,8 @@ func target(name string) string {
 		return ovpnConf
 	case name == render.AptConf:
 		return aptConf
+	case name == render.SNMPConf:
+		return snmpConf
 	case name == render.ConntrackdConf:
 		return ctdConf
 	case name == ipsecSecretsName:
@@ -192,6 +200,7 @@ func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string
 	prevNTP, _ := os.ReadFile(a.p(ntpConf))
 	prevQoS, _ := os.ReadFile(a.p(qosScript))
 	prevHA, _ := os.ReadFile(a.p(haConf))
+	prevSNMP, _ := os.ReadFile(a.p(snmpConf))
 	prevCtd, _ := os.ReadFile(a.p(ctdConf))
 	prevIPsec, _ := os.ReadFile(a.p(ipsecConf))
 	prevIPsec = append(prevIPsec, a.readIPsecSecrets()...)
@@ -212,6 +221,9 @@ func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string
 			return fmt.Errorf("openvpn clients: %w", err)
 		}
 	}
+	if conf := render.SNMPd(c, a.snmpSecretForApply(c)); conf != "" {
+		files[render.SNMPConf] = conf
+	}
 	files[ipsecSecretsName] = render.SwanctlSecrets(c, a.IPsecPSK())
 	if render.Swanctl(c) == "" {
 		delete(files, ipsecSecretsName)
@@ -223,7 +235,7 @@ func (a *Applier) ApplyNote(c *config.Config, confirm time.Duration, note string
 	if err := c.Save(a.RunningPath()); err != nil {
 		return err
 	}
-	if err := a.activate(string(prevWG), prevIDS, string(prevDNS), string(prevNTP), string(prevQoS), string(prevHA), string(prevCtd), string(prevIPsec)); err != nil {
+	if err := a.activate(string(prevWG), prevIDS, string(prevDNS), string(prevNTP), string(prevQoS), string(prevHA), string(prevCtd), string(prevIPsec), string(prevSNMP)); err != nil {
 		a.restoreAndActivate()
 		return fmt.Errorf("activation failed, previous state restored: %w", err)
 	}
@@ -333,7 +345,7 @@ func (a *Applier) removeOwned() error {
 		return err
 	}
 	for _, rel := range files {
-		if strings.HasPrefix(rel, "etc/systemd/network/") || rel == wgConf || strings.HasPrefix(rel, "etc/fwos/suricata") || rel == dnsConf || rel == ntpConf || rel == haConf || rel == ctdConf || rel == ipsecConf || rel == ipsecSecrets || rel == ovpnConf {
+		if strings.HasPrefix(rel, "etc/systemd/network/") || rel == wgConf || strings.HasPrefix(rel, "etc/fwos/suricata") || rel == dnsConf || rel == ntpConf || rel == haConf || rel == ctdConf || rel == ipsecConf || rel == ipsecSecrets || rel == ovpnConf || rel == snmpConf {
 			if err := os.Remove(a.p(rel)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -375,7 +387,7 @@ func (a *Applier) restoreFiles() error {
 // attempting activation even if restoring a file failed.
 func (a *Applier) restoreAndActivate() error {
 	err := a.restoreFiles()
-	if aerr := a.activate("", "", "", "\x00", "\x00", "", "", "\x00"); err == nil {
+	if aerr := a.activate("", "", "", "\x00", "\x00", "", "", "\x00", ""); err == nil {
 		err = aerr
 	}
 	if aerr := a.activateService(ovpnConf, ovpnUnit, "", "/usr/sbin/openvpn", "openvpn"); err == nil {
@@ -405,7 +417,7 @@ func (a *Applier) WGStore() wireguard.Store { return wireguard.Store{Dir: a.p("e
 
 // activate loads everything that was installed. prevWG / prevIDS describe
 // the state before this change ("" forces a restart).
-func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP, prevQoS, prevHA, prevCtd, prevIPsec string) error {
+func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP, prevQoS, prevHA, prevCtd, prevIPsec, prevSNMP string) error {
 	nft := a.p("etc/fwos/nftables.nft")
 	if _, err := os.Stat(nft); err == nil {
 		if err := a.Run("nft", "-f", nft); err != nil {
@@ -443,6 +455,9 @@ func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP, prevQoS, prevHA, p
 		return err
 	}
 	if err := a.activateIPsec(prevIPsec); err != nil {
+		return err
+	}
+	if err := a.activateService(snmpConf, snmpUnit, prevSNMP, "/usr/sbin/snmpd", "snmpd"); err != nil {
 		return err
 	}
 	return a.activateIDS(prevIDS)
@@ -581,9 +596,9 @@ func writeFile(path string, b []byte) error {
 		return err
 	}
 	tmp := path + ".tmp"
-	// WireGuard configs and IPsec secrets carry keys, also in rollback snapshots.
+	// WireGuard configs, IPsec and SNMP secrets carry keys, also in rollback snapshots.
 	mode := os.FileMode(0o644)
-	if strings.Contains(path, "wireguard") || strings.Contains(path, "swanctl") || strings.Contains(path, "psk") {
+	if strings.Contains(path, "wireguard") || strings.Contains(path, "swanctl") || strings.Contains(path, "psk") || strings.Contains(path, "snmp") {
 		mode = 0o600
 	}
 	if err := os.WriteFile(tmp, b, mode); err != nil {
@@ -703,4 +718,67 @@ func (a *Applier) activateIPsec(prev string) error {
 		return err
 	}
 	return a.Run("swanctl", "--load-all", "--noprompt")
+}
+
+// SNMPSecret returns the stored SNMP community and passwords.
+func (a *Applier) SNMPSecret() render.SNMPSecret {
+	var s render.SNMPSecret
+	if b, err := os.ReadFile(a.p(SNMPSecretFile)); err == nil {
+		json.Unmarshal(b, &s)
+	}
+	return s
+}
+
+// SetSNMPSecret stores the SNMP community and passwords.
+func (a *Applier) SetSNMPSecret(s render.SNMPSecret) error {
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFile(a.p(SNMPSecretFile), b)
+}
+
+// snmpSecretForApply also creates the internal trap user's password.
+func (a *Applier) snmpSecretForApply(c *config.Config) render.SNMPSecret {
+	s := a.SNMPSecret()
+	if c.SNMP.TrapHost != "" && s.Internal == "" {
+		b := make([]byte, 18)
+		rand.Read(b)
+		s.Internal = base64.RawURLEncoding.EncodeToString(b)
+		a.SetSNMPSecret(s)
+	}
+	return s
+}
+
+// RefreshSecrets rewrites the files carrying secrets kept outside
+// config.yaml (IPsec keys, SNMP community and passwords) for the running
+// configuration and reloads what changed: a new key alone does not make
+// the candidate differ from the running config, so Apply would not run.
+func (a *Applier) RefreshSecrets() error {
+	c, err := config.Load(a.RunningPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	prevIPsec, _ := os.ReadFile(a.p(ipsecConf))
+	prevIPsec = append(prevIPsec, a.readIPsecSecrets()...)
+	prevSNMP, _ := os.ReadFile(a.p(snmpConf))
+	if render.Swanctl(c) != "" {
+		if err := writeFile(a.p(ipsecSecrets), []byte(render.SwanctlSecrets(c, a.IPsecPSK()))); err != nil {
+			return err
+		}
+	}
+	if conf := render.SNMPd(c, a.snmpSecretForApply(c)); conf != "" {
+		if err := writeFile(a.p(snmpConf), []byte(conf)); err != nil {
+			return err
+		}
+	} else {
+		os.Remove(a.p(snmpConf))
+	}
+	if err := a.activateIPsec(string(prevIPsec)); err != nil {
+		return err
+	}
+	return a.activateService(snmpConf, snmpUnit, string(prevSNMP), "/usr/sbin/snmpd", "snmpd")
 }

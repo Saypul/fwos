@@ -393,6 +393,10 @@ ipsec:
 
 Pre-shared key diisi di panel (disimpan di `/etc/fwos/ipsec-psk.json`, 0600, bukan di `config.yaml`). Setiap tunnel menjadi interface XFRM `ipsec0`, `ipsec1`… dengan route ke subnet remote; akses diatur dengan rule zona (mis. `from: ipsec` → `to: dist`). Proposal bawaan: AES-GCM/ECP256 dengan cadangan AES-CBC-SHA256/MODP2048. Tunnel dicoba terus sampai peer siap, dan dibangun ulang otomatis saat ada trafik (trap). UDP 500/4500 dan ESP dibuka otomatis; bila firewall di belakang router lain, teruskan UDP 500 dan 4500 ke firewall (NAT-T). Paket `strongswan-swanctl` dan `charon-systemd` ada di ISO (instalasi lama: `fwctl packages`).
 
+## SNMP
+
+Menu **Layanan → SNMP** atau `snmp:` (`zones`, `allow`, `location`, `contact`, `v3_user`, `trap_host`). Agen net-snmp (`fwos-snmpd`) hanya-baca, menjawab di interface zona terpilih dan hanya untuk sumber di `allow` (wajib, tidak boleh `/0`). Community v2c dan password SNMPv3 (authPriv, SHA + AES) disimpan di `/etc/fwos/snmp-secret.json` (0600), tidak di `config.yaml`, dan langsung dimuat ulang saat diganti. `trap_host` menerima trap v2c: coldStart, linkDown/linkUp per interface, dan authenticationFailure. Data yang tersedia: IF-MIB (trafik/status interface), HOST-RESOURCES (CPU, memori, disk), UCD (load). Zabbix: template *Linux by SNMP*.
+
 ## Update paket Debian
 
 **Sistem → Update → Paket sistem** menampilkan paket Debian yang bisa di-update (update keamanan ditandai), dicek otomatis setiap hari dengan notifikasi bila ada update keamanan baru atau firewall perlu reboot. Tombol **Pasang update keamanan** (`unattended-upgrade`) atau **Pasang semua** berjalan di latar belakang; ada tombol **Reboot**. `system.auto_security_updates: true` memasang update keamanan otomatis setiap hari (`/etc/apt/apt.conf.d/52fwos-auto-upgrades`); firewall tidak pernah reboot sendiri.
@@ -576,6 +580,8 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] SNMP v2c/v3 dengan trap
+- [x] Menu samping bisa dilipat dan dicari
 - [x] Update keamanan Debian dari panel (cek harian, otomatis, reboot)
 - [x] SSL inspection (proxy HTTPS transparan, blokir URL, bypass)
 - [x] Login panel dengan LDAP / Active Directory

@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 [ -x bin/fwctl ] || { echo "bin/fwctl missing - run 'make' first"; exit 1; }
 
 apt-get update
-apt-get install -y --no-install-recommends nftables iproute2 systemd-resolved wireguard-tools suricata suricata-update dnsmasq-base chrony keepalived conntrackd strongswan-swanctl charon-systemd openvpn unattended-upgrades
+apt-get install -y --no-install-recommends nftables iproute2 systemd-resolved wireguard-tools suricata suricata-update dnsmasq-base chrony keepalived conntrackd strongswan-swanctl charon-systemd openvpn unattended-upgrades snmpd
 
 install -m 0755 bin/fwctl /usr/local/bin/fwctl
 install -d -m 0700 /etc/fwos
@@ -25,9 +25,9 @@ systemctl mask nftables.service
 # Suricata is run by fwos-suricata.service (NFQUEUE/af-packet chosen by fwos).
 systemctl disable --now suricata.service 2>/dev/null || true
 systemctl mask suricata.service
-# keepalived and conntrackd run as fwos-ha / fwos-conntrackd with fwos's config.
-systemctl disable --now keepalived.service conntrackd.service 2>/dev/null || true
-systemctl mask keepalived.service conntrackd.service
+# keepalived, conntrackd and snmpd run as fwos-ha, fwos-conntrackd and fwos-snmpd with fwos's config.
+systemctl disable --now keepalived.service conntrackd.service snmpd.service 2>/dev/null || true
+systemctl mask keepalived.service conntrackd.service snmpd.service
 
 systemctl daemon-reload
 systemctl enable fwos-firewall.service fwos-web.service systemd-networkd.service systemd-resolved.service

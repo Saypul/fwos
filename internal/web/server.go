@@ -300,6 +300,8 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /ipsec", s.ipsecPage)
 	authed.HandleFunc("POST /ipsec/save", s.ipsecSave)
 	authed.HandleFunc("POST /ipsec/{name}/{op}", s.ipsecOp)
+	authed.HandleFunc("GET /snmp", s.snmpPage)
+	authed.HandleFunc("POST /snmp", s.snmpSave)
 	authed.HandleFunc("GET /inspect", s.inspectPage)
 	authed.HandleFunc("POST /inspect/settings", s.inspectSettings)
 	authed.HandleFunc("POST /inspect/ca", s.inspectCA)

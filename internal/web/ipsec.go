@@ -2,6 +2,7 @@ package web
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"os/exec"
 	"slices"
@@ -103,6 +104,10 @@ func (s *Server) ipsecSave(w http.ResponseWriter, r *http.Request) {
 		if err := s.a.SetIPsecPSK(name, key); err != nil {
 			redirect(w, r, "/ipsec", "err", err.Error())
 			return
+		}
+		// A tunnel already running picks up its new key now.
+		if err := s.a.RefreshSecrets(); err != nil {
+			log.Printf("ipsec: reload keys: %v", err)
 		}
 	}
 	s.mutate(w, r, "/ipsec", func(c *config.Config) error {

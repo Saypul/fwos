@@ -1,0 +1,19 @@
+[Unit]
+Description=Bentara OS SNMP agent (net-snmp)
+Documentation=file:///usr/share/doc/fwos/README.md
+After=network-online.target fwos-firewall.service
+Wants=network-online.target
+ConditionPathExists=/etc/fwos/snmpd.conf
+
+[Service]
+# -C: only fwos's config; own persistent dir so the stock snmpd's state
+# (engine ID, users) is not mixed in.
+Environment=SNMP_PERSISTENT_DIR=/var/lib/fwos/snmp MIBS=
+ExecStartPre=/bin/mkdir -p -m 0700 /var/lib/fwos/snmp
+ExecStart=/usr/sbin/snmpd -f -LOw -C -c /etc/fwos/snmpd.conf -p /run/fwos-snmpd.pid
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

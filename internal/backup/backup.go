@@ -38,7 +38,7 @@ type Manifest struct {
 // skip are paths under /etc/fwos that are caches or transient: they are
 // rebuilt from the configuration or downloaded again.
 var skip = []string{"rollback", "blocklist/cache", "blocklist/feeds.nft", "blocklist/geo.nft", "geoip", "dns/lists", "dns/filter.conf",
-	"ids/rules", "traffic.json", "nftables.nft", "suricata.yaml", "suricata.env", "suricata-drop.conf", "dnsmasq.conf"}
+	"ids/rules", "traffic.json", "nftables.nft", "suricata.yaml", "suricata.env", "suricata-drop.conf", "dnsmasq.conf", "snmpd.conf"}
 
 const maxFile = 8 << 20
 

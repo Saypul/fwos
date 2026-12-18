@@ -1,0 +1,51 @@
+{{define "content"}}
+{{$csrf := .CSRF}}{{$d := .Data}}{{$sn := .Cfg.SNMP}}
+<div class="page-head">
+  <div>
+    <h1>SNMP</h1>
+    <p class="muted">Agar firewall terpantau dari Zabbix, PRTG, LibreNMS atau The Dude: trafik dan status per interface, beban CPU, memori, disk dan uptime (MIB standar IF-MIB dan HOST-RESOURCES-MIB). Hanya-baca; hanya server pemantau di daftar izin yang bisa bertanya.</p>
+  </div>
+  {{if $sn.Active}}<span class="state ok"><span class="dot"></span>Aktif di {{join $sn.Zones ", "}}</span>{{else}}<span class="state warn"><span class="dot"></span>Nonaktif</span>{{end}}
+</div>
+{{if and $sn.Active (not $d.HasCommunity) (not $d.HasV3)}}<p class="flash warn">SNMP aktif tapi belum ada community atau password SNMPv3, jadi agen belum berjalan.</p>{{end}}
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Pengaturan</h2></div>
+  <form class="form panel-body" method="post" action="/snmp"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <fieldset class="wide"><legend>Jawab di zona <small class="muted">kosong = mati</small></legend>
+        {{$z := $sn.Zones}}{{range .Cfg.Zones}}<label class="check"><input type="checkbox" name="zones" value="{{.}}" {{if has $z .}}checked{{end}}> {{.}}</label>{{end}}</fieldset>
+      <label class="wide">Server pemantau yang diizinkan <small class="muted">CIDR, pisahkan koma</small><input name="allow" value="{{join $sn.Allow ", "}}" placeholder="10.10.0.20/32, 10.10.5.0/28"></label>
+      <label>Lokasi<input name="location" value="{{$sn.Location}}" placeholder="Rak 2, Ruang server Jakarta"></label>
+      <label>Kontak<input name="contact" value="{{$sn.Contact}}" placeholder="noc@kantor.co.id"></label>
+    </div>
+    <h3>SNMP v2c</h3>
+    <div class="grid">
+      <label>Community (read-only) <small class="muted">{{if $d.HasCommunity}}tersimpan; kosongkan untuk tetap{{else}}belum ada{{end}}</small><input name="community" type="password" autocomplete="new-password" placeholder="minimal 8 karakter"></label>
+      {{if $d.HasCommunity}}<label class="check"><input type="checkbox" name="no_community"> Matikan v2c (hapus community)</label>{{end}}
+    </div>
+    <h3>SNMP v3 <small class="muted">disarankan: terenkripsi (authPriv, SHA + AES)</small></h3>
+    <div class="grid">
+      <label>Nama pengguna<input name="v3_user" value="{{$sn.V3User}}" placeholder="zabbix"></label>
+      <label>Password auth (SHA) <small class="muted">{{if $d.HasV3}}tersimpan{{end}}</small><input name="v3_auth" type="password" autocomplete="new-password"></label>
+      <label>Password privacy (AES)<input name="v3_priv" type="password" autocomplete="new-password"></label>
+    </div>
+    <h3>Trap</h3>
+    <div class="grid">
+      <label class="wide">Kirim trap ke <small class="muted">host atau host:port (v2c, pakai community di atas): start, link up/down, login SNMP gagal</small><input name="trap_host" value="{{$sn.TrapHost}}" placeholder="10.10.0.20"></label>
+    </div>
+    <div class="row"><button>Simpan</button></div>
+  </form>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2 class="panel-title">Uji dari server pemantau</h2></div>
+  <div class="panel-body small">
+    <p>Ganti alamat dengan IP firewall di zona yang dipilih.</p>
+    <pre>snmpget -v2c -c &lt;community&gt; &lt;ip-firewall&gt; 1.3.6.1.2.1.1.5.0           # nama firewall
+snmpwalk -v2c -c &lt;community&gt; &lt;ip-firewall&gt; 1.3.6.1.2.1.31.1.1.1.1        # nama interface
+snmpwalk -v3 -l authPriv -u {{or $sn.V3User "zabbix"}} -a SHA -A &lt;auth&gt; -x AES -X &lt;priv&gt; &lt;ip-firewall&gt; 1.3.6.1.2.1.2.2.1.10</pre>
+    <p class="muted">Zabbix: template <b>Linux by SNMP</b>. LibreNMS/PRTG: tambahkan perangkat sebagai Linux/Net-SNMP.</p>
+  </div>
+</section>
+{{end}}

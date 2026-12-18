@@ -16,7 +16,9 @@ import (
 
 const (
 	// AptConf turns Debian's daily security updates on or off.
-	AptConf    = "apt/52fwos-auto-upgrades"
+	AptConf = "apt/52fwos-auto-upgrades"
+	// SNMPConf is added by apply, which holds the secrets.
+	SNMPConf   = "snmp/snmpd.conf"
 	NftFile    = "nftables.nft"
 	SysctlFile = "sysctl.conf"
 	// NetworkdPrefix marks networkd files owned by fwos so apply can
@@ -189,6 +191,7 @@ func Nftables(c *config.Config) (string, error) {
 		w.rule(config.ChainForward, l)
 	}
 	svcInput, svcForward, svcNat := serviceRules(c)
+	svcInput = append(svcInput, snmpRules(c)...)
 	ipsecIn, ipsecFwd := ipsecRules(c)
 	for _, l := range append(append(append(append(haRules(c), ipsecIn...), openvpnRules(c)...), capIn...), svcInput...) {
 		w.rule(config.ChainInput, l)

@@ -46,7 +46,26 @@ type Config struct {
 	OpenVPN    OpenVPN     `yaml:"openvpn,omitempty"`
 	Captive    Captive     `yaml:"captive,omitempty"`
 	Inspect    Inspect     `yaml:"tls_inspect,omitempty"`
+	SNMP       SNMP        `yaml:"snmp,omitempty"`
 }
+
+// SNMP lets monitoring systems (Zabbix, PRTG, LibreNMS) read the
+// firewall's interfaces, load, memory and disks. It answers on the
+// addresses of Zones, to sources in Allow only. The v2c community and the
+// v3 passwords are kept outside config.yaml (fwctl snmp / panel).
+type SNMP struct {
+	Zones    []string `yaml:"zones,omitempty"` // empty = off
+	Allow    []string `yaml:"allow,omitempty"` // managers that may poll (CIDR)
+	Location string   `yaml:"location,omitempty"`
+	Contact  string   `yaml:"contact,omitempty"`
+	// V3User is a read-only SNMPv3 user (authPriv, SHA + AES).
+	V3User string `yaml:"v3_user,omitempty"`
+	// TrapHost receives v2c traps (start, link up/down, failed auth),
+	// host or host:port.
+	TrapHost string `yaml:"trap_host,omitempty"`
+}
+
+func (s SNMP) Active() bool { return len(s.Zones) > 0 }
 
 // Inspect decrypts HTTPS from the clients of Zones (SSL inspection): a
 // transparent proxy presents certificates from Bentara OS's own CA, which
@@ -1238,6 +1257,7 @@ func (c *Config) Validate() error {
 	c.validateCaptive(add, zones)
 	c.validateLDAP(add)
 	c.validateInspect(add, zones)
+	c.validateSNMP(add, zones)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
@@ -1438,6 +1458,9 @@ func (c *Config) ZoneRefs(zone string) []string {
 	if slices.Contains(c.NTP.Zones, zone) {
 		refs = append(refs, "ntp.zones")
 	}
+	if slices.Contains(c.SNMP.Zones, zone) {
+		refs = append(refs, "snmp.zones")
+	}
 	if slices.Contains(c.GeoIP.Zones, zone) {
 		refs = append(refs, "geoip.zones")
 	}
@@ -1485,7 +1508,7 @@ func (c *Config) RenameZone(old, new string) {
 			c.DDoS.Zones[i] = new
 		}
 	}
-	for _, list := range [][]string{c.DNS.Zones, c.NTP.Zones, c.GeoIP.Zones} {
+	for _, list := range [][]string{c.DNS.Zones, c.NTP.Zones, c.GeoIP.Zones, c.SNMP.Zones} {
 		for i, z := range list {
 			if z == old {
 				list[i] = new
@@ -2414,6 +2437,47 @@ func (c *Config) validateInspect(add func(string, ...any), zones map[string]bool
 		host, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(u, "https://"), "http://"), "/")
 		if !ValidDomain(strings.ToLower(host)) {
 			add("tls_inspect.block_urls: %q must be host or host/path", u)
+		}
+	}
+}
+
+func (c *Config) validateSNMP(add func(string, ...any), zones map[string]bool) {
+	sn := c.SNMP
+	if !sn.Active() {
+		return
+	}
+	for _, z := range sn.Zones {
+		if !zones[z] {
+			add("snmp.zones: unknown zone %q", z)
+		}
+	}
+	if len(sn.Allow) == 0 {
+		add("snmp.allow: list the monitoring servers allowed to poll (CIDR)")
+	}
+	for _, a := range sn.Allow {
+		p, err := ParsePrefix(a)
+		if err != nil {
+			add("snmp.allow %q: %v", a, err)
+		} else if p.Bits() == 0 {
+			add("snmp.allow %q: SNMP must not be open to everyone", a)
+		}
+	}
+	if !commentRe.MatchString(sn.Location) || !commentRe.MatchString(sn.Contact) {
+		add("snmp.location/contact: at most 120 characters, no quotes or backslashes")
+	}
+	if sn.V3User != "" && !nameRe.MatchString(sn.V3User) {
+		add("snmp.v3_user %q: lowercase letters, digits, - and _ only", sn.V3User)
+	}
+	if t := sn.TrapHost; t != "" {
+		host := t
+		if h, port, err := net.SplitHostPort(t); err == nil {
+			host = h
+			if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+				add("snmp.trap_host %q: bad port", t)
+			}
+		}
+		if _, err := netip.ParseAddr(host); err != nil && !ValidDomain(strings.ToLower(host)) {
+			add("snmp.trap_host %q: not a host name or IP address", t)
 		}
 	}
 }
