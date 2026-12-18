@@ -24,8 +24,9 @@
   <div class="card stat"><span class="muted">Public key server</span><code class="key">{{$d.ServerPub}}</code></div>
 </div>
 
-<h2>Peer</h2>
-<div class="table-wrap"><table>
+<section class="panel">
+<div class="panel-head"><h2 class="panel-title">Peer</h2></div>
+<div class="table-wrap flush"><table>
 <thead><tr><th>Nama</th><th>Alamat</th><th>Status</th><th>Handshake terakhir</th><th>Endpoint</th><th class="num">Terima</th><th class="num">Kirim</th><th></th></tr></thead>
 <tbody>
 {{range $d.Peers}}
@@ -37,15 +38,17 @@
   <td class="mono">{{or .Status.Endpoint "-"}}</td>
   <td class="num">{{bytes .Status.Rx}}</td><td class="num">{{bytes .Status.Tx}}</td>
   <td class="ops">
-    <form method="post" action="/wireguard/peers/{{.Name}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
-    <form method="post" action="/wireguard/peers/{{.Name}}/delete" data-confirm="Hapus peer {{.Name}}? Perangkat itu tidak akan bisa terhubung lagi."><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>
+    <form method="post" action="/wireguard/peers/{{.Name}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost ico" title="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}" aria-label="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#{{if .Disabled}}play{{else}}pause{{end}}"/></svg></button></form>
+    <form method="post" action="/wireguard/peers/{{.Name}}/delete" data-confirm="Hapus peer {{.Name}}? Perangkat itu tidak akan bisa terhubung lagi."><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form>
   </td>
 </tr>
 {{else}}<tr><td colspan="8" class="muted">Belum ada peer.</td></tr>{{end}}
 </tbody></table></div>
+</section>
 
-<form class="card form" method="post" action="/wireguard/peers/add">
-  <h2>Tambah peer</h2>
+<details class="card fold">
+<summary><h2>Tambah peer</h2><svg class="i chev" aria-hidden="true"><use href="/static/icons.svg#chev"/></svg></summary>
+<form class="form" method="post" action="/wireguard/peers/add">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   <div class="grid">
     <label>Nama <small class="muted">mis. hp-budi, laptop-kantor</small>
@@ -69,6 +72,7 @@
   <p class="muted">Alamat berikutnya: <code>{{$d.Next}}</code>. Tanpa full tunnel, klien hanya merutekan <code>{{$d.DefaultAllowed}}</code> ke VPN. Peer baru aktif setelah diterapkan; peer lain tidak terputus.</p>
   <div class="row"><button>Tambah peer</button></div>
 </form>
+</details>
 
 <details class="card help">
   <summary>Pengaturan server VPN</summary>

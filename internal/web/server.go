@@ -523,7 +523,7 @@ func (s *Server) mutateMsg(w http.ResponseWriter, r *http.Request, back string, 
 		redirect(w, r, back, "err", err.Error())
 		return
 	}
-	msg := "Tersimpan. Klik Terapkan (tombol hijau di atas) untuk mengaktifkan."
+	msg := "Tersimpan. Klik Terapkan di atas untuk mengaktifkan."
 	if extra != "" {
 		msg = extra + " " + msg
 	}

@@ -233,7 +233,13 @@ tr.off td { opacity: .5; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .ops { white-space: nowrap; text-align: right; } .ops form { display: inline; }
 .ops .ghost, .ops .btn.ghost { height: 28px; padding: 0 10px; font-size: 12.5px; }
+.ops form + form, .ops a + form, .ops form + a, .ops a + a { margin-left: 4px; }
+/* Row actions (edit, order, on/off, delete) are square icon buttons; the
+   word is in title and aria-label. */
+.ops .ico, .ops .btn.ico { width: 28px; padding: 0; }
+.ico .i { width: 15px; height: 15px; }
 .nowrap { white-space: nowrap; }
+@media (max-width: 1200px) { th, td { padding: 9px 10px; } }
 
 .pill, .tag { display: inline-block; padding: 1px 7px; border-radius: 0; font-size: 11.5px; font-weight: 600; line-height: 19px; letter-spacing: .02em; background: var(--code); color: var(--text-2); }
 .pill.ok, .pill.accept { background: var(--ok-soft); color: var(--ok); }
@@ -407,7 +413,34 @@ body.plain main.blocked-main { flex: 1; display: grid; place-items: start center
 .blocked-facts dt { color: var(--muted); font-size: 13px; }
 .blocked-facts dd { margin: 0; font-size: 13.5px; overflow-wrap: anywhere; }
 @media (max-width: 600px) { .blocked-card { padding: 22px 18px; } body.plain main.blocked-main { padding: 24px 12px; } .blocked-facts div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
-.card.form + .panel, .card.form + .split { margin-top: 20px; }
+.card.form + .panel, .card.form + .split, .fold + .panel, .fold + .split, .fold + .fold { margin-top: 20px; }
+
+/* Add/edit forms fold under their title; open while editing. */
+details.fold { padding: 0; margin: 20px 0; }
+details.fold > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; cursor: pointer; list-style: none; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary h2 { margin: 0; font-size: 15px; }
+details.fold > summary:hover { background: var(--hover); }
+details.fold[open] > summary { border-bottom: 1px solid var(--line); }
+details.fold[open] > summary .chev { transform: rotate(180deg); }
+details.fold > .form { margin: 0; padding: 18px 20px 20px; }
+
+/* Fields in a row line up at the input, whatever hint sits above it. */
+.grid > label:not(.check) > input:not([type=checkbox]), .grid > label > select, .grid > label > textarea { margin-top: auto; }
+
+/* Phones: each table row becomes a block of "label  value" lines (labels
+   copied from the header by app.js). */
+@media (max-width: 640px) {
+  .table-wrap table.stack thead { display: none; }
+  .table-wrap table.stack, .table-wrap table.stack tbody, .table-wrap table.stack tr { display: block; width: 100%; }
+  .table-wrap table.stack tr { padding: 8px 14px; border-bottom: 1px solid var(--line); }
+  .table-wrap table.stack tr:last-child { border-bottom: 0; }
+  .table-wrap table.stack td { display: block; position: relative; padding: 4px 0 4px 40%; border: 0; text-align: left; overflow-wrap: anywhere; min-height: 26px; }
+  .table-wrap table.stack td::before { content: attr(data-label); position: absolute; left: 0; top: 7px; width: 37%; color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; line-height: 1.3; }
+  .table-wrap table.stack td:not([data-label]), .table-wrap table.stack td[colspan] { padding-left: 0; }
+  .table-wrap table.stack td.ops { padding-top: 8px; }
+  .table-wrap table.stack tbody tr:hover td { background: none; }
+}
 
 /* Printing (Laporan): content only. */
 @media print {
@@ -431,6 +464,8 @@ body.plain main.blocked-main { flex: 1; display: grid; place-items: start center
 td form.inline-form { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; margin: 0; }
 td .inline-form select, td .inline-form input { width: auto; min-width: 0; }
 td .inline-form input[type=password] { width: 150px; }
+td .inline-form select, td .inline-form input, td .inline-form button { height: 30px; font-size: 13px; }
+td .inline-form button { padding: 0 10px; }
 td.ops { white-space: nowrap; }
 .vip-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 16px; margin-top: 8px; }
 .vip-grid label { display: flex; flex-direction: column; gap: 4px; }

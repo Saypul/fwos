@@ -7,8 +7,9 @@
   </div>
 </div>
 
-<h2>Interface</h2>
-<div class="table-wrap"><table>
+<section class="panel">
+<div class="panel-head"><h2 class="panel-title">Interface</h2></div>
+<div class="table-wrap flush"><table>
 <thead><tr><th>Nama</th><th>Device</th><th>Zona</th><th>Alamat</th><th>Status</th><th></th></tr></thead>
 <tbody>
 {{range $d.Interfaces}}
@@ -19,13 +20,14 @@
   <td>{{range .Addresses}}<code>{{.}}</code> {{end}}</td>
   <td>{{if .Status.Up}}<span class="pill ok">up</span>{{else}}<span class="pill bad">down</span>{{end}}</td>
   <td class="ops">
-    <a class="btn ghost" href="/network?edit={{.Name}}#iface-form">Edit</a>
+    <a class="btn ghost ico" href="/network?edit={{.Name}}#iface-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a>
     <form method="post" action="/network/interfaces/delete" data-confirm="{{if .Yours}}PERHATIAN: Anda terhubung lewat {{.Name}}. Menghapusnya bisa memutus akses Anda (rollback otomatis tetap berlaku). {{end}}Hapus interface {{.Name}}?">
-      <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}"><button class="ghost danger">Hapus</button></form>
+      <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form>
   </td>
 </tr>
 {{else}}<tr><td colspan="6" class="muted">Belum ada interface.</td></tr>{{end}}
 </tbody></table></div>
+</section>
 
 {{$unused := false}}{{range $d.NICs}}{{if not .Used}}{{$unused = true}}{{end}}{{end}}
 {{if $unused}}
@@ -34,8 +36,9 @@
 {{end}}
 
 {{with $d.Edit}}
-<form id="iface-form" class="card form" method="post" action="/network/interfaces/save">
-  <h2>{{if .Name}}Edit interface {{.Name}}{{else}}Tambah interface{{end}}</h2>
+<details class="card fold" {{if .Name}}open{{end}}>
+<summary><h2>{{if .Name}}Edit interface {{.Name}}{{else}}Tambah interface{{end}}</h2><svg class="i chev" aria-hidden="true"><use href="/static/icons.svg#chev"/></svg></summary>
+<form id="iface-form" class="form" method="post" action="/network/interfaces/save">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   <input type="hidden" name="orig" value="{{.Name}}">
   {{if and .Name (eq .Name $d.Yours)}}<p class="flash warn">Anda sedang terhubung ke panel lewat interface ini. Jika alamat atau device-nya salah, akses terputus sampai rollback otomatis berjalan.</p>{{end}}
@@ -56,12 +59,14 @@
   {{if .Name}}<p class="muted">Mengganti zona interface yang satu-satunya di zona itu ke nama zona baru dianggap <b>ganti nama zona</b>: rule, blocklist dan WireGuard yang memakai zona lama ikut diperbarui.</p>{{end}}
   <div class="row"><button>Simpan</button>{{if .Name}}<a class="btn ghost" href="/network">Batal</a>{{end}}</div>
 </form>
+</details>
 {{end}}
 <datalist id="nics">{{range $d.NICs}}<option value="{{.Dev}}">{{.MAC}}</option>{{end}}</datalist>
 <datalist id="zones">{{range $d.Zones}}<option value="{{.}}">{{end}}</datalist>
 
-<h2>Routing statis</h2>
-<div class="table-wrap"><table>
+<section class="panel">
+<div class="panel-head"><h2 class="panel-title">Routing statis</h2></div>
+<div class="table-wrap flush"><table>
 <thead><tr><th>Tujuan</th><th>Gateway</th><th>Keluar lewat</th><th></th></tr></thead>
 <tbody>
 {{range $d.Routes}}
@@ -70,15 +75,14 @@
   <td><code>{{.Via}}</code></td>
   <td>{{if .Out}}{{.Out}}{{else}}<span class="pill bad">gateway di luar subnet interface</span>{{end}}</td>
   <td class="ops">
-    <a class="btn ghost" href="/network?route={{.To}}#route-form">Edit</a>
-    <form method="post" action="/network/routes/delete" data-confirm="Hapus route {{.To}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="to" value="{{.To}}"><button class="ghost danger">Hapus</button></form>
+    <a class="btn ghost ico" href="/network?route={{.To}}#route-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a>
+    <form method="post" action="/network/routes/delete" data-confirm="Hapus route {{.To}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="to" value="{{.To}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form>
   </td>
 </tr>
 {{else}}<tr><td colspan="4" class="muted">Belum ada route.</td></tr>{{end}}
 </tbody></table></div>
-
 {{with $d.EditRoute}}
-<form id="route-form" class="card form inline-form" method="post" action="/network/routes/save">
+<form id="route-form" class="form inline-form panel-foot" method="post" action="/network/routes/save">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   <input type="hidden" name="orig" value="{{.To}}">
   <label>Tujuan <small class="muted">CIDR; 0.0.0.0/0 = default</small><input name="to" value="{{.To}}" required placeholder="192.168.0.0/16"></label>
@@ -87,17 +91,21 @@
   {{if .To}}<a class="btn ghost" href="/network">Batal</a>{{end}}
 </form>
 {{end}}
+</section>
 
-<h2>Sistem</h2>
-<form class="card form inline-form" method="post" action="/network/system">
+<section class="panel">
+<div class="panel-head"><h2 class="panel-title">Sistem</h2></div>
+<form class="form inline-form panel-body" method="post" action="/network/system">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   <label>Hostname<input name="hostname" value="{{.Cfg.System.Hostname}}" required pattern="[a-zA-Z0-9_.\-]{1,15}"></label>
   <label class="grow">DNS <small class="muted">dipakai firewall sendiri (update feed, dll.)</small><input name="dns" value="{{join .Cfg.System.DNS ", "}}"></label>
   <button>Simpan</button>
 </form>
+</section>
 
-<h2>Akses manajemen</h2>
-<form class="card form inline-form" method="post" action="/network/management">
+<section class="panel">
+<div class="panel-head"><h2 class="panel-title">Akses manajemen</h2></div>
+<form class="form inline-form panel-body" method="post" action="/network/management">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   <label class="grow">Boleh akses panel &amp; SSH dari <small class="muted">CIDR, pisahkan dengan koma</small><input name="allow" value="{{join .Cfg.Management.Allow ", "}}" required></label>
   <label>Port panel web<input name="web_port" type="number" min="1" max="65535" value="{{.Cfg.Management.WebPort}}"></label>
@@ -105,5 +113,6 @@
   <label class="check"><input type="checkbox" name="require_2fa" {{if .Cfg.Management.Require2FA}}checked{{end}} {{if ne .Role "admin"}}disabled{{end}}> Wajibkan 2FA untuk semua akun panel</label>
   <button>Simpan</button>
 </form>
+</section>
 <p class="muted">Hati-hati: jika jaringan Anda sendiri tidak tercantum, akses panel terputus setelah Terapkan, lalu dikembalikan otomatis karena tidak dikonfirmasi.</p>
 {{end}}

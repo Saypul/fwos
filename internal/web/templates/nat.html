@@ -21,17 +21,18 @@
     <td class="num">{{with index $cnt (printf "nat-%s" .ID)}}{{.Packets}}{{else}}-{{end}}</td>
     <td>{{.Comment}}</td>
     <td class="ops">
-      <a class="btn ghost" href="/nat?fwd={{.ID}}#fwd-form">Edit</a>
-      <form method="post" action="/nat/forwards/{{.ID}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
-      <form method="post" action="/nat/forwards/{{.ID}}/delete" data-confirm="Hapus port forward {{.Port}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>
+      <a class="btn ghost ico" href="/nat?fwd={{.ID}}#fwd-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a>
+      <form method="post" action="/nat/forwards/{{.ID}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost ico" title="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}" aria-label="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#{{if .Disabled}}play{{else}}pause{{end}}"/></svg></button></form>
+      <form method="post" action="/nat/forwards/{{.ID}}/delete" data-confirm="Hapus port forward {{.Port}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form>
     </td>
   </tr>
   {{else}}<tr><td colspan="9" class="muted">Belum ada port forward.</td></tr>{{end}}
   </tbody></table></div>
 </section>
 
-<form id="fwd-form" class="card form" method="post" action="/nat/forwards/save">
-  <h2>Tambah / ubah port forward</h2>
+<details class="card fold" {{if .Data.Fwd.ID}}open{{end}}>
+<summary><h2>Tambah / ubah port forward</h2><svg class="i chev" aria-hidden="true"><use href="/static/icons.svg#chev"/></svg></summary>
+<form id="fwd-form" class="form" method="post" action="/nat/forwards/save">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   {{$f := .Data.Fwd}}
   <input type="hidden" name="id" value="{{$f.ID}}">
@@ -50,6 +51,7 @@
   <div class="row"><label class="check"><input type="checkbox" name="disabled" {{if $f.Disabled}}checked{{end}}> Nonaktif</label></div>
   <div class="row"><button>Simpan</button>{{if $f.ID}}<a class="btn ghost" href="/nat">Batal</a>{{end}}</div>
 </form>
+</details>
 
 <section class="panel">
   <div class="panel-head"><h2 class="panel-title">Source NAT</h2></div>
@@ -64,17 +66,18 @@
     <td class="num">{{with index $cnt (printf "nat-%s" .ID)}}{{.Packets}}{{else}}-{{end}}</td>
     <td>{{.Comment}}</td>
     <td class="ops">
-      <a class="btn ghost" href="/nat?snat={{.ID}}#snat-form">Edit</a>
-      <form method="post" action="/nat/source/{{.ID}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
-      <form method="post" action="/nat/source/{{.ID}}/delete" data-confirm="Hapus source NAT ini?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>
+      <a class="btn ghost ico" href="/nat?snat={{.ID}}#snat-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a>
+      <form method="post" action="/nat/source/{{.ID}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost ico" title="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}" aria-label="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#{{if .Disabled}}play{{else}}pause{{end}}"/></svg></button></form>
+      <form method="post" action="/nat/source/{{.ID}}/delete" data-confirm="Hapus source NAT ini?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form>
     </td>
   </tr>
   {{else}}<tr><td colspan="6" class="muted">Belum ada source NAT: alamat internal keluar apa adanya (cocok bila router lain di depan sudah NAT).</td></tr>{{end}}
   </tbody></table></div>
 </section>
 
-<form id="snat-form" class="card form" method="post" action="/nat/source/save">
-  <h2>Tambah / ubah source NAT</h2>
+<details class="card fold" {{if .Data.Snat.ID}}open{{end}}>
+<summary><h2>Tambah / ubah source NAT</h2><svg class="i chev" aria-hidden="true"><use href="/static/icons.svg#chev"/></svg></summary>
+<form id="snat-form" class="form" method="post" action="/nat/source/save">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   {{$n := .Data.Snat}}
   <input type="hidden" name="id" value="{{$n.ID}}">
@@ -88,6 +91,7 @@
   <div class="row"><label class="check"><input type="checkbox" name="disabled" {{if $n.Disabled}}checked{{end}}> Nonaktif</label></div>
   <div class="row"><button>Simpan</button>{{if $n.ID}}<a class="btn ghost" href="/nat">Batal</a>{{end}}</div>
 </form>
+</details>
 <p class="muted small">Catatan: akses dari LAN ke alamat publik firewall sendiri (hairpin NAT) belum didukung; dari LAN pakai IP internal server.</p>
 <datalist id="objs">{{range .Cfg.Objects}}<option value="{{.Name}}">{{end}}</datalist>
 {{end}}

@@ -11,7 +11,7 @@
 <section class="panel">
   <div class="panel-head"><h2 class="panel-title">Akun</h2></div>
   <div class="table-wrap flush"><table>
-  <thead><tr><th>Nama</th><th>Role</th><th>2FA</th><th>Login terakhir</th><th></th></tr></thead>
+  <thead><tr><th>Nama</th><th>Role</th><th>2FA</th><th>Login terakhir</th><th>Ganti password</th><th></th></tr></thead>
   <tbody>
   {{range $d.Users}}
   <tr><td><b>{{.Name}}</b>{{if eq .Name $d.Me}} <span class="tag">Anda</span>{{end}}</td>
@@ -19,10 +19,10 @@
       <select name="role" aria-label="Role">{{$r := .Role}}{{range $d.Roles}}<option {{if eq . $r}}selected{{end}}>{{.}}</option>{{end}}</select><button class="ghost">Ubah</button></form></td>
     <td>{{if .Has2FA}}<span class="pill ok">aktif</span>{{else}}<span class="tag">tidak</span>{{end}}</td>
     <td>{{if .LastLogin.IsZero}}<span class="muted">belum pernah</span>{{else}}{{when .LastLogin}} <small class="muted">{{.LastIP}}</small>{{end}}</td>
+    <td><form class="inline-form" method="post" action="/users/{{.Name}}/password"><input type="hidden" name="csrf" value="{{$csrf}}"><input name="password" type="password" minlength="10" placeholder="password baru" aria-label="Password baru {{.Name}}" autocomplete="new-password"><button class="ghost">Reset password</button></form></td>
     <td class="ops">
-      <form class="inline-form" method="post" action="/users/{{.Name}}/password"><input type="hidden" name="csrf" value="{{$csrf}}"><input name="password" type="password" minlength="10" placeholder="password baru" aria-label="Password baru" autocomplete="new-password"><button class="ghost">Reset password</button></form>
       {{if .Has2FA}}<form method="post" action="/users/{{.Name}}/reset-2fa" data-confirm="Reset 2FA {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">Reset 2FA</button></form>{{end}}
-      {{if ne .Name $d.Me}}<form method="post" action="/users/{{.Name}}/delete" data-confirm="Hapus akun {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>{{end}}
+      {{if ne .Name $d.Me}}<form method="post" action="/users/{{.Name}}/delete" data-confirm="Hapus akun {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form>{{end}}
     </td></tr>
   {{end}}
   </tbody></table></div>

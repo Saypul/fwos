@@ -47,9 +47,10 @@
 <tbody id="alert-body"></tbody>
 </table></div>
 
-<h2>Signature yang dimatikan</h2>
-<p class="muted">Dimatikan dari tabel alert (tombol <i>Matikan</i>), misalnya karena false positive. Rule dibangun ulang otomatis tanpa mengunduh ulang.</p>
-<div class="table-wrap"><table>
+<section class="panel">
+<div class="panel-head"><h2 class="panel-title">Signature yang dimatikan</h2></div>
+<p class="panel-note muted">Dimatikan dari tabel alert (tombol <i>Matikan</i>), misalnya karena false positive. Rule dibangun ulang otomatis tanpa mengunduh ulang.</p>
+<div class="table-wrap flush"><table>
 <thead><tr><th>SID</th><th>Catatan</th><th>Dimatikan</th><th></th></tr></thead>
 <tbody>
 {{range $d.Status.Disabled}}
@@ -57,6 +58,7 @@
 <td class="ops"><form method="post" action="/ids/enable"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="sid" value="{{.SID}}"><button class="ghost">Aktifkan lagi</button></form></td></tr>
 {{else}}<tr><td colspan="4" class="muted">Belum ada.</td></tr>{{end}}
 </tbody></table></div>
+</section>
 
 <details class="card help">
   <summary>Pengaturan IDS</summary>

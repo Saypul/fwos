@@ -123,3 +123,18 @@ if (menuBtn) {
     }
   });
 })();
+
+// Phones show table rows as stacked "label value" lines: each cell gets
+// its column's header text. Tables of one or two columns stay as they are.
+document.querySelectorAll(".table-wrap table").forEach((t) => {
+  const heads = [...t.querySelectorAll("thead th")].map((th) => th.textContent.trim());
+  if (heads.length < 3 || t.classList.contains("logs")) return;
+  t.classList.add("stack");
+  t.querySelectorAll("tbody tr").forEach((tr) => {
+    let col = 0;
+    [...tr.children].forEach((td) => {
+      if (heads[col] && td.colSpan === 1) td.dataset.label = heads[col];
+      col += td.colSpan || 1;
+    });
+  });
+});

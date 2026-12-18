@@ -1,7 +1,11 @@
 {{define "content"}}
 {{$csrf := .CSRF}}
-<h1>Objek alamat</h1>
-<p class="muted">Kelompok IP/CIDR yang bisa dipakai di rule sebagai sumber atau tujuan.</p>
+<div class="page-head">
+  <div>
+    <h1>Objek alamat</h1>
+    <p class="muted">Kelompok IP/CIDR yang bisa dipakai di rule sebagai sumber atau tujuan.</p>
+  </div>
+</div>
 <div class="table-wrap"><table>
 <thead><tr><th>Nama</th><th>Alamat</th><th>Keterangan</th><th></th></tr></thead>
 <tbody>
@@ -11,16 +15,17 @@
   <td>{{range .Addresses}}<code>{{.}}</code> {{end}}</td>
   <td>{{.Comment}}</td>
   <td class="ops">
-    <a class="btn ghost" href="/objects?edit={{.Name}}#form">Edit</a>
-    <form method="post" action="/objects/{{.Name}}/delete" data-confirm="Hapus objek {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>
+    <a class="btn ghost ico" href="/objects?edit={{.Name}}#form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a>
+    <form method="post" action="/objects/{{.Name}}/delete" data-confirm="Hapus objek {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form>
   </td>
 </tr>
 {{else}}<tr><td colspan="4" class="muted">Belum ada objek.</td></tr>{{end}}
 </tbody></table></div>
 
 {{with .Data.Edit}}
-<form id="form" class="card form" method="post" action="/objects/save">
-  <h2>{{if .Name}}Edit {{.Name}}{{else}}Tambah objek{{end}}</h2>
+<details class="card fold" {{if .Name}}open{{end}}>
+<summary><h2>{{if .Name}}Edit {{.Name}}{{else}}Tambah objek{{end}}</h2><svg class="i chev" aria-hidden="true"><use href="/static/icons.svg#chev"/></svg></summary>
+<form id="form" class="form" method="post" action="/objects/save">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   <div class="grid">
     <label>Nama <small class="muted">huruf kecil, angka, - _</small>
@@ -31,5 +36,6 @@
   </div>
   <div class="row"><button>Simpan</button>{{if .Name}}<a class="btn ghost" href="/objects">Batal</a>{{end}}</div>
 </form>
+</details>
 {{end}}
 {{end}}

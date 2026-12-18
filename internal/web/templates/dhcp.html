@@ -18,15 +18,16 @@
     <td>{{if .Gateway}}<code>{{.Gateway}}</code>{{else}}<span class="muted">firewall</span>{{end}}</td>
     <td>{{if .DNS}}{{join .DNS ", "}}{{else}}<span class="muted">otomatis</span>{{end}}</td>
     <td>{{.Domain}}</td><td class="num">{{.LeaseHours}} jam</td><td class="num">{{len .Static}}</td>
-    <td class="ops"><a class="btn ghost" href="/dhcp?edit={{.Interface}}#server-form">Edit</a>
-      <form method="post" action="/dhcp/servers/{{.Interface}}/delete" data-confirm="Hapus server DHCP di {{.Interface}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form></td>
+    <td class="ops"><a class="btn ghost ico" href="/dhcp?edit={{.Interface}}#server-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a>
+      <form method="post" action="/dhcp/servers/{{.Interface}}/delete" data-confirm="Hapus server DHCP di {{.Interface}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td>
   </tr>
   {{else}}<tr><td colspan="8" class="muted">Belum ada server DHCP.</td></tr>{{end}}
   </tbody></table></div>
 </section>
 
-<form id="server-form" class="card form" method="post" action="/dhcp/servers/save">
-  <h2>{{if $e.Start}}Ubah server DHCP {{$e.Interface}}{{else}}Tambah server DHCP{{end}}</h2>
+<details class="card fold" {{if $e.Start}}open{{end}}>
+<summary><h2>{{if $e.Start}}Ubah server DHCP {{$e.Interface}}{{else}}Tambah server DHCP{{end}}</h2><svg class="i chev" aria-hidden="true"><use href="/static/icons.svg#chev"/></svg></summary>
+<form id="server-form" class="form" method="post" action="/dhcp/servers/save">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   <div class="grid">
     <label>Interface
@@ -41,6 +42,7 @@
   <div class="row"><label class="check"><input type="checkbox" name="disabled" {{if $e.Disabled}}checked{{end}}> Nonaktif</label></div>
   <div class="row"><button>Simpan</button>{{if $e.Start}}<a class="btn ghost" href="/dhcp">Batal</a>{{end}}</div>
 </form>
+</details>
 
 <section class="panel">
   <div class="panel-head"><h2 class="panel-title">Klien (sewa aktif)</h2><span class="muted small">{{len $d.Leases}} perangkat</span></div>
@@ -61,7 +63,7 @@
   <tbody>
   {{range .Cfg.DHCP.Servers}}{{$if := .Interface}}{{range .Static}}
   <tr><td>{{$if}}</td><td><code>{{.MAC}}</code></td><td><code>{{.IP}}</code></td><td>{{.Name}}</td>
-    <td class="ops"><form method="post" action="/dhcp/static/delete" data-confirm="Hapus reservasi {{.MAC}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="mac" value="{{.MAC}}"><button class="ghost danger">Hapus</button></form></td></tr>
+    <td class="ops"><form method="post" action="/dhcp/static/delete" data-confirm="Hapus reservasi {{.MAC}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="mac" value="{{.MAC}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>
   {{end}}{{end}}
   </tbody></table></div>
   <form class="form inline-form panel-foot" method="post" action="/dhcp/static">
@@ -79,7 +81,7 @@
   <div class="table-wrap flush"><table>
   <thead><tr><th>Interface</th><th>Server DHCP</th><th></th></tr></thead>
   <tbody>{{range .Cfg.DHCP.Relays}}<tr><td>{{.Interface}}</td><td><code>{{.Server}}</code></td>
-    <td class="ops"><form method="post" action="/dhcp/relay"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="interface" value="{{.Interface}}"><input type="hidden" name="delete" value="1"><button class="ghost danger">Hapus</button></form></td></tr>
+    <td class="ops"><form method="post" action="/dhcp/relay"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="interface" value="{{.Interface}}"><input type="hidden" name="delete" value="1"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form></td></tr>
   {{else}}<tr><td colspan="3" class="muted">Tidak ada relay.</td></tr>{{end}}</tbody></table></div>
   <form class="form inline-form panel-foot" method="post" action="/dhcp/relay">
     <input type="hidden" name="csrf" value="{{$csrf}}">

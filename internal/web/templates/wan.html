@@ -27,18 +27,19 @@
     <td class="num">{{if $live.Up}}{{ms $live.RTT}}{{else}}-{{end}}</td><td class="num">{{if $live.Checked}}{{$live.Loss}}%{{else}}-{{end}}</td>
     <td class="num">{{if .Disabled}}-{{else}}{{$ld.Conns}}{{if $ld.Conns}} <small class="muted">{{$ld.ConnPct}}%</small>{{end}}{{end}}</td>
     <td class="ops">
-      <a class="btn ghost" href="/wan?edit={{.Name}}#gw-form">Edit</a>
-      <form method="post" action="/wan/gateways/{{.Name}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
-      <form method="post" action="/wan/gateways/{{.Name}}/delete" data-confirm="Hapus gateway {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>
+      <a class="btn ghost ico" href="/wan?edit={{.Name}}#gw-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a>
+      <form method="post" action="/wan/gateways/{{.Name}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost ico" title="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}" aria-label="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#{{if .Disabled}}play{{else}}pause{{end}}"/></svg></button></form>
+      <form method="post" action="/wan/gateways/{{.Name}}/delete" data-confirm="Hapus gateway {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form>
     </td>
   </tr>
   {{else}}<tr><td colspan="11" class="muted">Belum ada gateway.</td></tr>{{end}}
   </tbody></table></div>
 </section>
 
-<form id="gw-form" class="card form" method="post" action="/wan/gateways/save">
-  {{$e := $d.Edit}}
-  <h2>{{if $e.Name}}Ubah gateway {{$e.Name}}{{else}}Tambah gateway{{end}}</h2>
+{{$e := $d.Edit}}
+<details class="card fold" {{if $e.Name}}open{{end}}>
+<summary><h2>{{if $e.Name}}Ubah gateway {{$e.Name}}{{else}}Tambah gateway{{end}}</h2><svg class="i chev" aria-hidden="true"><use href="/static/icons.svg#chev"/></svg></summary>
+<form id="gw-form" class="form" method="post" action="/wan/gateways/save">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   <input type="hidden" name="orig" value="{{$e.Name}}">
   <div class="grid">
@@ -53,6 +54,7 @@
   <div class="row"><label class="check"><input type="checkbox" name="disabled" {{if $e.Disabled}}checked{{end}}> Nonaktif</label></div>
   <div class="row"><button>Simpan</button>{{if $e.Name}}<a class="btn ghost" href="/wan">Batal</a>{{end}}</div>
 </form>
+</details>
 
 {{$cnt := $d.Counters}}
 <section class="panel" id="policies">
@@ -70,11 +72,11 @@
     <td>{{if .Strict}}<span class="tag">tetap (putus)</span>{{else}}ikut gateway utama{{end}}</td>
     <td class="num">{{with index $cnt (printf "pbr-%s" .Name)}}{{.Packets}}{{else}}-{{end}}</td>
     <td class="ops">
-      <form method="post" action="/wan/policies/{{.Name}}/up"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost" aria-label="Naikkan {{.Name}}" {{if eq $i 0}}disabled{{end}}>↑</button></form>
-      <form method="post" action="/wan/policies/{{.Name}}/down"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost" aria-label="Turunkan {{.Name}}">↓</button></form>
-      <a class="btn ghost" href="/wan?policy={{.Name}}#pol-form">Edit</a>
-      <form method="post" action="/wan/policies/{{.Name}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost">{{if .Disabled}}Aktifkan{{else}}Nonaktif{{end}}</button></form>
-      <form method="post" action="/wan/policies/{{.Name}}/delete" data-confirm="Hapus kebijakan {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger">Hapus</button></form>
+      <form method="post" action="/wan/policies/{{.Name}}/up"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost ico" aria-label="Naikkan {{.Name}}" {{if eq $i 0}}disabled{{end}}><svg class="i" aria-hidden="true"><use href="/static/icons.svg#up"/></svg></button></form>
+      <form method="post" action="/wan/policies/{{.Name}}/down"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost ico" aria-label="Turunkan {{.Name}}"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#down"/></svg></button></form>
+      <a class="btn ghost ico" href="/wan?policy={{.Name}}#pol-form" title="Edit" aria-label="Edit"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#edit"/></svg></a>
+      <form method="post" action="/wan/policies/{{.Name}}/toggle"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost ico" title="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}" aria-label="{{if .Disabled}}Aktifkan{{else}}Nonaktifkan{{end}}"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#{{if .Disabled}}play{{else}}pause{{end}}"/></svg></button></form>
+      <form method="post" action="/wan/policies/{{.Name}}/delete" data-confirm="Hapus kebijakan {{.Name}}?"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="ghost danger ico" title="Hapus" aria-label="Hapus"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash"/></svg></button></form>
     </td>
   </tr>
   {{else}}<tr><td colspan="8" class="muted">Belum ada kebijakan: semua trafik mengikuti route default ({{.Cfg.WAN.Mode}}).</td></tr>{{end}}
@@ -82,10 +84,10 @@
   <p class="panel-note muted small">Koneksi yang masuk lewat sebuah gateway (port forward, akses panel) selalu dibalas lewat gateway yang sama. Trafik antar jaringan internal tidak terpengaruh kebijakan.</p>
 </section>
 
-{{if .Cfg.WAN.Gateways}}
-<form id="pol-form" class="card form" method="post" action="/wan/policies/save">
-  {{$p := $d.Policy}}
-  <h2>{{if $p.Name}}Ubah kebijakan {{$p.Name}}{{else}}Tambah kebijakan{{end}}</h2>
+{{if .Cfg.WAN.Gateways}}{{$p := $d.Policy}}
+<details class="card fold" {{if $p.Name}}open{{end}}>
+<summary><h2>{{if $p.Name}}Ubah kebijakan {{$p.Name}}{{else}}Tambah kebijakan{{end}}</h2><svg class="i chev" aria-hidden="true"><use href="/static/icons.svg#chev"/></svg></summary>
+<form id="pol-form" class="form" method="post" action="/wan/policies/save">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   <input type="hidden" name="orig" value="{{$p.Name}}">
   <div class="grid">
@@ -103,6 +105,7 @@
   </div>
   <div class="row"><button>Simpan</button>{{if $p.Name}}<a class="btn ghost" href="/wan#policies">Batal</a>{{end}}</div>
 </form>
+</details>
 <datalist id="objs">{{range .Cfg.Objects}}<option value="{{.Name}}">{{end}}</datalist>
 {{end}}
 
