@@ -1,7 +1,11 @@
 package web
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"fwos/internal/radius"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -104,6 +108,29 @@ func (s *Server) captiveLogin(w http.ResponseWriter, r *http.Request) {
 			s.captivePage(w, 403, map[string]any{"Err": "Password salah."})
 			return
 		}
+	case "radius":
+		user := strings.TrimSpace(r.PostFormValue("user"))
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		rep, err := radiusAuthenticate(ctx, s.radiusConfig(c), radius.Request{User: user, Password: r.PostFormValue("password"), CallingStation: callingStation(ip)})
+		cancel()
+		if err != nil {
+			msg := "Nama pengguna atau password salah."
+			if !errors.Is(err, radius.ErrRejected) {
+				msg = "Server login sedang tidak bisa dihubungi, coba lagi sebentar."
+				log.Printf("captive radius: %v", err)
+			} else {
+				s.auth.fail("portal:" + ip)
+			}
+			if rep.Message != "" {
+				msg = rep.Message
+			}
+			s.captivePage(w, 403, map[string]any{"Err": msg})
+			return
+		}
+		if rep.SessionTimeout > 0 && rep.SessionTimeout < d {
+			d = rep.SessionTimeout
+		}
+		method = "radius:" + user
 	case "voucher":
 		vd, err := s.captive.UseVoucher(r.PostFormValue("code"), ip)
 		if err != nil {
@@ -189,4 +216,13 @@ func (s *Server) captiveKick(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirect(w, r, "/captive", "msg", "Sesi "+ip+" diputus.")
+}
+
+// callingStation is the guest's MAC when known (what RADIUS servers
+// expect in Calling-Station-Id), else the IP.
+func callingStation(ip string) string {
+	if mac := neighborMAC(ip); mac != "" {
+		return strings.ToUpper(strings.ReplaceAll(mac, ":", "-"))
+	}
+	return ip
 }

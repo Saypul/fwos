@@ -54,6 +54,31 @@
   </form>
 </section>
 {{end}}
+{{with .Cfg.RADIUS}}
+<section class="panel" id="radius">
+  <div class="panel-head"><h2 class="panel-title">RADIUS</h2>{{if .Panel}}<span class="pill ok">login panel aktif</span>{{end}}</div>
+  <p class="panel-note muted">Untuk login panel (NPS Windows Server, FreeRADIUS) dan captive portal mode akun RADIUS. Role panel dari atribut <code>Filter-Id</code> atau <code>Class</code> berisi <code>admin</code>, <code>operator</code> atau <code>viewer</code>. Akun lokal dan LDAP dicek lebih dulu.</p>
+  <form class="form panel-body" method="post" action="/users/radius"><input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="grid">
+      <label class="wide">Server <small class="muted">host atau host:port (1812), dicoba berurutan</small><input name="servers" value="{{join .Servers ", "}}" placeholder="10.10.0.5, 10.10.0.6"></label>
+      <label>Shared secret <small class="muted">kosongkan untuk tetap</small><input name="secret" type="password" autocomplete="new-password"></label>
+      <label>NAS-Identifier <small class="muted">kosong = hostname</small><input name="nas_id" value="{{.NASID}}"></label>
+      <label>Role bila server tidak menyebut<select name="default_role">
+        <option value="" {{if eq .DefaultRole ""}}selected{{end}}>tolak login</option>
+        {{$dr := .DefaultRole}}{{range $x := list "viewer" "operator" "admin"}}<option {{if eq $x $dr}}selected{{end}}>{{$x}}</option>{{end}}</select></label>
+      <label class="check"><input type="checkbox" name="panel" {{if .Panel}}checked{{end}}> Login panel lewat RADIUS</label>
+      <label class="check"><input type="checkbox" name="legacy" {{if .Legacy}}checked{{end}}> Server lama tanpa Message-Authenticator (kurang aman)</label>
+    </div>
+    <div class="row"><button>Simpan</button></div>
+    <h3>Uji</h3>
+    <div class="grid">
+      <label>Akun uji<input name="test_user" autocomplete="off"></label>
+      <label>Password akun uji<input name="test_password" type="password" autocomplete="new-password"></label>
+    </div>
+    <div class="row"><button class="ghost" name="test" value="1">Uji login RADIUS</button></div>
+  </form>
+</section>
+{{end}}
 <section class="panel" id="tokens">
   <div class="panel-head"><h2 class="panel-title">Token API</h2><a href="/api/v1/openapi.json">Spesifikasi OpenAPI</a></div>
   <p class="panel-note muted">Untuk otomatisasi (Ansible, Terraform, skrip): <code>curl -H "Authorization: Bearer &lt;token&gt;" https://&lt;firewall&gt;:{{.Cfg.Management.WebPort}}/api/v1/status</code>. Perubahan lewat API masuk ke konfigurasi kandidat dan berlaku setelah <code>POST /api/v1/apply</code>; tercatat sebagai <code>api:&lt;nama&gt;</code>.</p>

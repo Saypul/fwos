@@ -94,7 +94,7 @@ func New(a *apply.Applier) (*Server, error) {
 	s.ids = ids.New(a.StateDir())
 	s.dnsf = dnsfilter.New(filepath.Join(a.StateDir(), "dns"), func() error { return a.Run("systemctl", "try-restart", "fwos-dns") })
 	s.unitLog = journalLines
-	s.auth.directory = s.ldapLogin
+	s.auth.directory = s.directoryLogin
 	s.captive = captive.New(filepath.Join(a.StateDir(), "captive"), filepath.Join(a.StateDir(), "blocklist"))
 	s.haStatePath = HAStatePath
 	runningCfg := func() (*config.Config, error) { return config.Load(a.RunningPath()) }
@@ -292,6 +292,7 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("GET /users", s.usersPage)
 	authed.HandleFunc("POST /users/add", s.userAdd)
 	authed.HandleFunc("POST /users/ldap", s.ldapSettings)
+	authed.HandleFunc("POST /users/radius", s.radiusSettings)
 	authed.HandleFunc("POST /users/tokens/add", s.tokenAdd)
 	authed.HandleFunc("POST /users/tokens/{name}/delete", s.tokenDelete)
 	authed.HandleFunc("POST /users/{name}/{op}", s.userOp)

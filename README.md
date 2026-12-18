@@ -457,6 +457,7 @@ Menu **Sistem → Pengguna** (admin) dan **Akun saya** (semua akun, lewat nama d
 - **2FA (TOTP)**: di Akun saya → *Atur 2FA*, pindai QR dengan aplikasi autentikator, masukkan kodenya; 8 kode pemulihan sekali pakai ditampilkan sekali. Login lalu meminta kode 6 angka (kode yang sama tidak bisa dipakai dua kali). `management.require_2fa: true` mewajibkan 2FA: akun tanpa 2FA hanya bisa membuka Akun saya sampai mengaturnya.
 - Lockout: 5 percobaan gagal per IP atau per akun dalam 5 menit. Login, gagal login, perubahan akun dan 2FA tercatat sebagai kejadian (notifikasi).
 - **LDAP / Active Directory** (Pengguna → LDAP, atau `management.ldap`): `url` (`ldaps://` atau `ldap://` + `starttls`), `base_dn`, `bind_dn` akun layanan (passwordnya disimpan di `/etc/fwos/ldap-bind`), `user_filter` (default `(|(sAMAccountName=%s)(uid=%s))`), `admin_group`/`operator_group`/`viewer_group` (nama atau DN). Grup dibaca dari `memberOf` (AD) atau dicari dari grup yang memuat pengguna (OpenLDAP). Akun lokal dicek lebih dulu, jadi tetap bisa masuk bila direktori mati; akun direktori tanpa grup panel ditolak. 2FA TOTP berlaku untuk akun lokal.
+- **RADIUS** (Pengguna → RADIUS, atau `radius:`): `servers` (dicoba berurutan), `nas_id`, `panel: true` untuk login panel, `default_role`. Shared secret di `/etc/fwos/radius-secret`. Role dari atribut `Filter-Id` atau `Class` (`admin`, `operator`, `viewer`, boleh berawalan `fwos:`). Permintaan selalu membawa Message-Authenticator dan balasan wajib membawanya (perlindungan Blast-RADIUS, CVE-2024-3596); `legacy: true` hanya untuk server lama yang belum ditambal. Captive portal `mode: radius` memakai server yang sama untuk akun hotspot; `Session-Timeout` dari server membatasi durasi sesi, `Calling-Station-Id` berisi MAC tamu.
 - Console: `fwctl passwd [-u nama]`, `fwctl user list|add <nama> <role>|del <nama>|role <nama> <role>|reset-2fa <nama>`.
 
 ## API untuk otomatisasi
@@ -586,6 +587,7 @@ make test     # unit test + validasi ruleset dengan parser nft asli
 - [x] Blocklist IP otomatis (feed, manual, auto-ban scanner)
 - [x] IDS/IPS Suricata (af-packet & NFQUEUE fail-open)
 - [x] NAT (port forward, source NAT) dan multi-WAN failover/load balancing
+- [x] RADIUS untuk login panel dan captive portal
 - [x] Policy-based routing (per zona/alamat/port, failover atau strict)
 - [x] SNMP v2c/v3 dengan trap
 - [x] Menu samping bisa dilipat dan dicari

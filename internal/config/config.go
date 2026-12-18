@@ -47,6 +47,22 @@ type Config struct {
 	Captive    Captive     `yaml:"captive,omitempty"`
 	Inspect    Inspect     `yaml:"tls_inspect,omitempty"`
 	SNMP       SNMP        `yaml:"snmp,omitempty"`
+	RADIUS     RADIUS      `yaml:"radius,omitempty"`
+}
+
+// RADIUS servers sign in panel accounts that are not local (Panel) and
+// captive portal guests (captive.mode radius). The shared secret is kept
+// outside config.yaml.
+type RADIUS struct {
+	Servers []string `yaml:"servers,omitempty"` // host or host:port, tried in order
+	NASID   string   `yaml:"nas_id,omitempty"`
+	Panel   bool     `yaml:"panel,omitempty"`
+	// DefaultRole applies when the reply names no role in Filter-Id or
+	// Class; empty refuses such users.
+	DefaultRole string `yaml:"default_role,omitempty"`
+	// Legacy accepts replies without Message-Authenticator (servers not
+	// yet patched against Blast-RADIUS).
+	Legacy bool `yaml:"legacy,omitempty"`
 }
 
 // SNMP lets monitoring systems (Zabbix, PRTG, LibreNMS) read the
@@ -90,7 +106,7 @@ const InspectPort = 8083
 // its web requests go to the portal and everything else is dropped.
 type Captive struct {
 	Zones    []string `yaml:"zones,omitempty"` // empty = off
-	Mode     string   `yaml:"mode,omitempty"`  // click | password | voucher
+	Mode     string   `yaml:"mode,omitempty"`  // click | password | voucher | radius
 	Minutes  int      `yaml:"minutes,omitempty"`
 	Title    string   `yaml:"title,omitempty"`
 	Message  string   `yaml:"message,omitempty"`
@@ -1286,6 +1302,7 @@ func (c *Config) Validate() error {
 	c.validateLDAP(add)
 	c.validateInspect(add, zones)
 	c.validateSNMP(add, zones)
+	c.validateRADIUS(add)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
@@ -2476,7 +2493,10 @@ func (c *Config) validateCaptive(add func(string, ...any), zones map[string]bool
 			add("captive.zones: %q is an internet-facing zone; the portal is for client networks", z)
 		}
 	}
-	if !slices.Contains([]string{"click", "password", "voucher"}, p.Mode) {
+	if p.Mode == "radius" && len(c.RADIUS.Servers) == 0 {
+		add("captive.mode radius: set radius.servers")
+	}
+	if !slices.Contains([]string{"click", "password", "voucher", "radius"}, p.Mode) {
 		add("captive.mode must be click, password or voucher")
 	}
 	if p.Minutes < 5 || p.Minutes > 60*24*30 {
@@ -2581,5 +2601,30 @@ func (c *Config) validateSNMP(add func(string, ...any), zones map[string]bool) {
 		if _, err := netip.ParseAddr(host); err != nil && !ValidDomain(strings.ToLower(host)) {
 			add("snmp.trap_host %q: not a host name or IP address", t)
 		}
+	}
+}
+
+func (c *Config) validateRADIUS(add func(string, ...any)) {
+	rd := c.RADIUS
+	if rd.Panel && len(rd.Servers) == 0 {
+		add("radius.panel: set radius.servers")
+	}
+	for _, sv := range rd.Servers {
+		host := sv
+		if h, port, err := net.SplitHostPort(sv); err == nil {
+			host = h
+			if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+				add("radius.servers %q: bad port", sv)
+			}
+		}
+		if _, err := netip.ParseAddr(strings.Trim(host, "[]")); err != nil && !ValidDomain(strings.ToLower(host)) {
+			add("radius.servers %q: not a host name or IP address", sv)
+		}
+	}
+	if !commentRe.MatchString(rd.NASID) {
+		add("radius.nas_id: at most 120 plain characters")
+	}
+	if rd.DefaultRole != "" && !slices.Contains([]string{"admin", "operator", "viewer"}, rd.DefaultRole) {
+		add("radius.default_role must be admin, operator, viewer or empty")
 	}
 }

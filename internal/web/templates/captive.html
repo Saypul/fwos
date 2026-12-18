@@ -43,7 +43,8 @@
       <label>Cara masuk<select name="mode">
         <option value="click" {{if eq $p.Mode "click"}}selected{{end}}>klik setuju ketentuan</option>
         <option value="password" {{if eq $p.Mode "password"}}selected{{end}}>password bersama</option>
-        <option value="voucher" {{if eq $p.Mode "voucher"}}selected{{end}}>voucher sekali pakai</option></select></label>
+        <option value="voucher" {{if eq $p.Mode "voucher"}}selected{{end}}>voucher sekali pakai</option>
+        <option value="radius" {{if eq $p.Mode "radius"}}selected{{end}}>akun RADIUS (server di Pengguna → RADIUS)</option></select></label>
       <label>Durasi akses (menit)<input name="minutes" type="number" min="5" value="{{$p.Minutes}}"></label>
       <label>Password tamu <small class="muted">{{if $d.HasPassword}}tersimpan; kosongkan untuk tetap{{else}}untuk mode password{{end}}</small><input name="password" type="password" autocomplete="new-password"></label>
       <label>Judul halaman<input name="title" value="{{$p.Title}}" maxlength="80"></label>

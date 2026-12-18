@@ -22,12 +22,12 @@ func (s *Server) ldapBindPassword() string {
 func (s *Server) ldapLogin(name, pw string) (string, error) {
 	c, err := s.running()
 	if err != nil || !c.Management.LDAP.Enabled {
-		return "", errors.New("nama pengguna atau password salah")
+		return "", errBadLogin
 	}
 	res, err := ldapAuthenticate(c.Management.LDAP, s.ldapBindPassword(), name, pw)
 	if err != nil {
 		if errors.Is(err, ldapauth.ErrNoUser) {
-			return "", errors.New("nama pengguna atau password salah")
+			return "", errBadLogin
 		}
 		return "", err
 	}

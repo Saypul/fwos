@@ -23,6 +23,8 @@
     <form class="form" method="post" action="/.bentara-portal/login">
       <input type="hidden" name="back" value="{{.Back}}">
       {{if eq .Captive.Mode "password"}}<label>Password Wi-Fi<input name="password" type="password" required autofocus></label>
+      {{else if eq .Captive.Mode "radius"}}<label>Nama pengguna<input name="user" required autofocus autocapitalize="none" autocomplete="username"></label>
+      <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
       {{else if eq .Captive.Mode "voucher"}}<label>Kode voucher<input name="code" required autofocus autocapitalize="characters" autocomplete="off" placeholder="ABCD-EFGH"></label>
       {{else}}<label class="check"><input type="checkbox" name="agree" required> Saya menyetujui ketentuan penggunaan jaringan ini</label>{{end}}
       <button class="btn-block">Sambungkan</button>
