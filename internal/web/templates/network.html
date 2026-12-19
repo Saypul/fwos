@@ -66,7 +66,7 @@
 <section class="panel" id="links">
 <div class="panel-head"><h2 class="panel-title">Bond &amp; bridge</h2>
   <span class="row"><a class="btn ghost" href="/network?add=bond#link-form">Tambah bond (LACP)</a><a class="btn ghost" href="/network?add=bridge#link-form">Tambah bridge</a></span></div>
-<p class="panel-note muted">Bond menggabungkan beberapa NIC menjadi satu link (LACP 802.3ad, atau active-backup untuk switch tanpa LACP); bridge menyatukan NIC atau bond dalam satu jaringan layer 2. Pakai namanya (mis. <code>bond0</code>, <code>br0</code>) sebagai <b>Device</b> interface di atas, dengan atau tanpa VLAN. Berlaku setelah Terapkan, tanpa reboot.</p>
+<p class="panel-note muted">Bond menggabungkan beberapa NIC menjadi satu link (LACP 802.3ad, atau active-backup untuk switch tanpa LACP); bridge menyatukan NIC atau bond dalam satu jaringan layer 2. Pakai namanya (mis. <code>bond0</code>, <code>br0</code>) sebagai <b>Device</b> interface di atas, dengan atau tanpa VLAN. Berlaku setelah Terapkan, tanpa reboot. LACP butuh NIC yang melaporkan kecepatan link (NIC fisik); di VM dengan NIC VirtIO bond LACP tidak pernah aktif, pakai active-backup.</p>
 <div class="table-wrap flush"><table>
 <thead><tr><th>Nama</th><th>Jenis</th><th>Anggota</th><th>Dipakai oleh</th><th></th></tr></thead>
 <tbody>

@@ -134,7 +134,7 @@ Setelah terpasang, keduanya identik. Internet tetap dibutuhkan nanti untuk `apt 
    | Install Bentara OS (expert mode) | semua pertanyaan Debian ditampilkan |
    | Rescue mode | memperbaiki sistem terpasang |
 
-   *Network Configuration* membuat VLAN (induk NIC, bond, atau bridge; ID 1–4094), bridge (anggota NIC atau bond), dan LACP bond 802.3ad (anggota NIC) langsung saat itu juga, lalu kembali ke menunya; *Remove a configuration* menghapus satu item. Semuanya tercatat di config sistem terpasang (panel → **Jaringan → Bond & bridge**, interface `mgmt` di atasnya). Switch yang belum diset LACP tetap tersambung lewat satu link. Driver bridge tidak ada di installer Debian; ISO membawanya dari paket kernel Debian yang sama. Bila tetap gagal dimuat, selama instalasi IP dipasang di anggota pertama bridge dan bridge-nya dibuat saat boot pertama.
+   *Network Configuration* membuat VLAN (induk NIC, bond, atau bridge; ID 1–4094), bridge (anggota NIC atau bond), dan LACP bond 802.3ad (anggota NIC) langsung saat itu juga, lalu kembali ke menunya; *Remove a configuration* menghapus satu item. Semuanya tercatat di config sistem terpasang (panel → **Jaringan → Bond & bridge**, interface `mgmt` di atasnya). Switch yang belum diset LACP tetap tersambung lewat satu link. NIC virtual (VirtIO di Proxmox/QEMU) tidak melaporkan kecepatan link sehingga LACP tidak pernah aktif: installer memberi tahu dan membuat bond itu sebagai active-backup. Driver bridge tidak ada di installer Debian; ISO membawanya dari paket kernel Debian yang sama. Bila tetap gagal dimuat, selama instalasi IP dipasang di anggota pertama bridge dan bridge-nya dibuat saat boot pertama.
 
    Lalu semua pertanyaan dijawab langsung di installer, langkah demi langkah:
 

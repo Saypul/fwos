@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // mockConfmodule stands in for cdebconf: db_get returns the next answer
@@ -13,6 +14,7 @@ import (
 // of BACK makes db_go return 30, and every db_set/db_subst is logged.
 const mockConfmodule = `
 db_capb() { :; }
+db_settitle() { echo "title $1" >> "$T/log"; }
 db_fset() { :; }
 db_subst() { echo "subst $1 $2 $3" >> "$T/log"; }
 db_set() { echo "set $1 $2" >> "$T/log"; }
@@ -65,6 +67,8 @@ func newRun(t *testing.T, cmdline string, answers ...string) *run {
 	for i, n := range []string{"ens18", "ens19", "ens20"} {
 		os.MkdirAll(filepath.Join(r.sys, n, "device"), 0o755)
 		os.WriteFile(filepath.Join(r.sys, n, "address"), []byte("bc:24:11:00:00:0"+string(rune('1'+i))+"\n"), 0o644)
+		os.WriteFile(filepath.Join(r.sys, n, "carrier"), []byte("1\n"), 0o644)
+		os.WriteFile(filepath.Join(r.sys, n, "speed"), []byte("1000\n"), 0o644)
 	}
 	os.MkdirAll(filepath.Join(r.sys, "lo"), 0o755)
 	tpl, _ := os.ReadFile("fwos.templates")
@@ -104,11 +108,13 @@ func (r *run) exec(env ...string) (log, netconf string) {
 	cmd := exec.Command(sh[0], sh[1:]...)
 	cmd.Env = append([]string{"PATH=" + filepath.Join(r.dir, "bin") + ":/usr/bin:/bin", "T=" + r.dir,
 		"FWOS_DIR=" + r.fwos, "FWOS_SYS=" + r.sys, "FWOS_CONFMODULE=" + filepath.Join(r.dir, "confmodule"),
-		"FWOS_CMDLINE=" + filepath.Join(r.dir, "cmdline"), "FWOS_MODULES=" + filepath.Join(r.dir, "modules")}, env...)
+		"FWOS_CMDLINE=" + filepath.Join(r.dir, "cmdline"), "FWOS_MODULES=" + filepath.Join(r.dir, "modules"),
+		"FWOS_LINK_WAIT=0", "FWOS_KEEPUP_MAX=1", "FWOS_TARGET=" + filepath.Join(r.dir, "target")}, env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		r.t.Fatalf("netconf.sh: %v\n%s", err, out)
 	}
+	time.Sleep(1500 * time.Millisecond) // the keep-up loop runs once in the background
 	l, _ := os.ReadFile(r.log)
 	n, _ := os.ReadFile(filepath.Join(r.fwos, "netconf"))
 	return string(l), string(n)
@@ -180,7 +186,11 @@ func TestNetconfMenu(t *testing.T) {
 		"subst fwos/netconf CURRENT bond0 (LACP bond of ens18+ens19); br0 (bridge of ens20); bond0.20 (VLAN 20 on bond0); br0.30 (VLAN 30 on br0)",
 		"subst fwos/mgmt-iface CHOICES bond0.20 - VLAN 20 on bond0, br0.30 - VLAN 30 on br0, br0 - bridge of ens20, bond0 - LACP bond of ens18+ens19",
 		"set netcfg/disable_autoconfig true",
-		"set netcfg/choose_interface ens20.30")
+		"set netcfg/choose_interface ens20.30",
+		"title debian-installer/fwos-netconf/title",
+		// netcfg takes links down: the keep-up loop raises them again,
+		// the stand-in ens20 for br0 and its VLAN included.
+		"ip link set ens18 up", "ip link set bond0 up", "ip link set bond0.20 up", "ip link set ens20.30 up")
 	for f, want := range map[string]string{"mode": "802.3ad", "slaves": "+ens19", "lacp_rate": "fast"} {
 		if b, _ := os.ReadFile(filepath.Join(r.sys, "bond0", "bonding", f)); strings.TrimSpace(string(b)) != want {
 			t.Errorf("bond0 %s = %q, want %q", f, b, want)
@@ -206,6 +216,33 @@ func TestNetconfRemove(t *testing.T) {
 		"subst fwos/mgmt-iface CHOICES ens18 - bc:24:11:00:00:01, ens19 - bc:24:11:00:00:02, ens20 - bc:24:11:00:00:03",
 		"set netcfg/choose_interface ens18")
 	if netconf != "" {
+		t.Errorf("netconf = %q", netconf)
+	}
+}
+
+// Virtual NICs report no link speed: LACP would never come up, so the
+// bond becomes active-backup and the user is told.
+func TestNetconfVirtualNICs(t *testing.T) {
+	r := newRun(t, "fwos/netconf=true",
+		"fwos/netconf bond",
+		"fwos/netconf-members ens18, ens19",
+		"fwos/netconf done",
+		"fwos/mgmt-iface bond0 - active-backup bond of ens18+ens19",
+		"fwos/ip-method dhcp")
+	for _, n := range []string{"ens18", "ens19"} {
+		os.WriteFile(filepath.Join(r.sys, n, "speed"), []byte("-1\n"), 0o644)
+	}
+	log, netconf := r.exec()
+	has(t, log, "subst fwos/note MSG These network cards do not report their link speed (virtual NICs, e.g. VirtIO), which LACP needs: bond0 is created as an active-backup bond instead. On physical NICs LACP is used.",
+		"subst fwos/netconf CURRENT bond0 (active-backup bond of ens18+ens19)",
+		"set netcfg/choose_interface bond0", "set netcfg/disable_autoconfig false")
+	if b, _ := os.ReadFile(filepath.Join(r.sys, "bond0", "bonding", "mode")); strings.TrimSpace(string(b)) != "active-backup" {
+		t.Errorf("bond0 mode = %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(r.sys, "bond0", "bonding", "lacp_rate")); err == nil {
+		t.Error("LACP options set on an active-backup bond")
+	}
+	if netconf != "BOND=bond0 active-backup ens18,ens19\n" {
 		t.Errorf("netconf = %q", netconf)
 	}
 }

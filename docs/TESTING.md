@@ -32,12 +32,12 @@ Jika ada yang gagal, kirim: langkah ke berapa, foto/salinan layar, dan output pe
 
 Pilihan *DHCP* di 1.4: langkah 1.5 dilewati, IP dari DHCP dipakai.
 
-Entri **Network Configuration** (⚠️ belum pernah diuji di VM; VM uji dengan 3 NIC VirtIO, `net0` tanpa tag di bridge VLAN-aware):
+Entri **Network Configuration** (diuji 2026-12-19 di QEMU/KVM, 3 NIC VirtIO: bond + bridge, DHCP dan IP manual lewat bond, instalasi penuh sampai config di sistem terpasang; belum diuji: VLAN ber-tag sungguhan, LACP dengan switch fisik). NIC VirtIO tidak melaporkan kecepatan, jadi bond di N.2 menjadi **active-backup** dengan catatan; di NIC fisik tetap LACP:
 
 | # | Cek | Harapan |
 |---|---|---|
 | N.1 | Menu muncul setelah deteksi NIC | *Network Configuration*, "Configured so far: none ...", 5 pilihan, *Finish and continue* terpilih |
-| N.2 | Add LACP bond → centang `ens18`, `ens19` | Kembali ke menu, tertulis `bond0 (LACP bond of ens18+ens19)` |
+| N.2 | Add LACP bond → centang `ens18`, `ens19` | Kembali ke menu, tertulis `bond0 (LACP bond of ens18+ens19)`; di VM VirtIO: catatan "do not report their link speed", lalu `bond0 (active-backup bond of ...)` |
 | N.3 | Add VLAN → `bond0`, ID `abc` lalu `20` | `abc` ditolak dengan pesan; lalu `bond0.20 (VLAN 20 on bond0)` |
 | N.4 | Add bridge → `ens20` | `br0 (bridge of ens20)`, tanpa pesan "bridge driver could not be loaded" |
 | N.5 | Remove → `bond0` | Ditolak: "bond0 is used by bond0.20" |

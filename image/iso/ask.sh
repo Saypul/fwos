@@ -5,6 +5,7 @@
 # nothing is written and the first-boot wizard asks instead.
 . /usr/share/debconf/confmodule
 debconf-loadtemplate fwos /fwos/fwos.templates || exit 0
+db_settitle fwos/title
 
 fail() {
 	db_subst fwos/error MSG "$1"

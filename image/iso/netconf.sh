@@ -16,11 +16,19 @@ STATE=$FWOS/netconf.state
 . "${FWOS_CONFMODULE:-/usr/share/debconf/confmodule}"
 debconf-loadtemplate fwos "$FWOS/fwos.templates" || exit 0
 db_capb backup
+db_settitle debian-installer/fwos-netconf/title
 
 msg() {
 	db_subst fwos/error MSG "$1"
 	db_fset fwos/error seen false
 	db_input critical fwos/error || true
+	db_go || true
+}
+# note is msg for information rather than a mistake.
+note() {
+	db_subst fwos/note MSG "$1"
+	db_fset fwos/note seen false
+	db_input critical fwos/note || true
 	db_go || true
 }
 
@@ -63,7 +71,7 @@ installer_dev() {
 }
 describe() {
 	awk -v n="$1" '
-		$2 == n && $1 == "bond" {gsub(",", "+", $4); print "LACP bond of " $4}
+		$2 == n && $1 == "bond" {gsub(",", "+", $4); print ($3 == "802.3ad" ? "LACP" : $3) " bond of " $4}
 		$2 == n && $1 == "bridge" {gsub(",", "+", $3); print "bridge of " $3}
 		$2 == n && $1 == "vlan" {print "VLAN " $4 " on " $3}' "$STATE" 2>/dev/null
 }
@@ -94,21 +102,39 @@ add_bond() {
 	db_subst fwos/netconf-members WHAT "LACP bond"
 	pick_members "$@" || return
 	name=$(next_name bond)
+	# LACP needs each link's speed; virtual NICs (virtio) report none,
+	# and their LACP bond never comes up: use active-backup there.
+	mode=802.3ad
+	for m in $(echo "$members" | tr ',' ' '); do
+		ip link set "$m" up
+	done
+	sleep "${FWOS_LINK_WAIT:-3}"
+	for m in $(echo "$members" | tr ',' ' '); do
+		[ "$(cat "$SYS/$m/carrier" 2>/dev/null)" = 1 ] || continue
+		case "$(cat "$SYS/$m/speed" 2>/dev/null)" in
+		"" | -* | *[!0-9]* | 0) mode=active-backup ;;
+		esac
+	done
+	if [ "$mode" != 802.3ad ]; then
+		note "These network cards do not report their link speed (virtual NICs, e.g. VirtIO), which LACP needs: $name is created as an active-backup bond instead. On physical NICs LACP is used."
+	fi
 	modprobe bonding max_bonds=0 >/dev/null 2>&1
-	if ! { ip link add "$name" type bond && echo 802.3ad > "$SYS/$name/bonding/mode"; }; then
+	if ! { ip link add "$name" type bond && echo "$mode" > "$SYS/$name/bonding/mode"; }; then
 		ip link del "$name" >/dev/null 2>&1
 		msg "Could not create $name: the bonding driver did not load."
 		return
 	fi
 	echo 100 > "$SYS/$name/bonding/miimon" 2>/dev/null
-	echo fast > "$SYS/$name/bonding/lacp_rate" 2>/dev/null
-	echo layer3+4 > "$SYS/$name/bonding/xmit_hash_policy" 2>/dev/null
+	if [ "$mode" = 802.3ad ]; then
+		echo fast > "$SYS/$name/bonding/lacp_rate" 2>/dev/null
+		echo layer3+4 > "$SYS/$name/bonding/xmit_hash_policy" 2>/dev/null
+	fi
 	for m in $(echo "$members" | tr ',' ' '); do
 		ip link set "$m" down
 		echo "+$m" > "$SYS/$name/bonding/slaves"
 	done
 	ip link set "$name" up
-	echo "bond $name 802.3ad $members" >> "$STATE"
+	echo "bond $name $mode $members" >> "$STATE"
 }
 
 add_bridge() {
@@ -133,7 +159,7 @@ add_bridge() {
 	first=${members%%,*}
 	echo "standin $name $first" >> "$STATE"
 	ip link set "$first" up
-	msg "The bridge driver could not be loaded. During installation $name uses $first directly (same network); $name itself is created when Bentara OS starts."
+	note "The bridge driver could not be loaded. During installation $name uses $first directly (same network); $name itself is created when Bentara OS starts."
 }
 
 add_vlan() {
@@ -264,6 +290,24 @@ db_set netcfg/choose_interface "$(installer_dev "$dev")"
 db_fset netcfg/choose_interface seen true
 db_set netcfg/use_vlan false
 db_fset netcfg/use_vlan seen true
+
+# netcfg takes every link down while it looks for a cable and brings up
+# only the chosen one: keep the bonds, bridges, their members and VLAN
+# parents up until the installation is under way.
+links=$(awk '$1 == "bond" {print $2 " " $4} $1 == "bridge" {print $2 " " $3} $1 == "vlan" {print $2 " " $3}' "$STATE" | tr ', ' '\n\n' | sort -u)
+if [ -n "$links" ]; then
+	devs=$(for l in $links; do installer_dev "$l"; done | sort -u)
+	(
+		i=0
+		while [ "$i" -lt "${FWOS_KEEPUP_MAX:-3600}" ] && [ ! -e "${FWOS_TARGET:-/target}/etc/fstab" ]; do
+			for d in $devs; do
+				ip link set "$d" up
+			done
+			sleep 1
+			i=$((i + 1))
+		done
+	) </dev/null >/dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
+fi
 
 {
 	awk '$1 == "bond" {print "BOND=" $2 " " $3 " " $4} $1 == "bridge" {print "BRIDGE=" $2 " " $3}' "$STATE"

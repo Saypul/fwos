@@ -1,8 +1,16 @@
+Template: debian-installer/fwos-netconf/title
+Type: text
+Description: Network Configuration
+
+Template: fwos/title
+Type: text
+Description: Bentara OS
+
 Template: fwos/netconf
 Type: select
 Choices-C: done, vlan, bridge, bond, remove
 Choices: Finish and continue the installation, Add VLAN, Add bridge, Add LACP bond, Remove a configuration
-Description: Network Configuration
+Description: Next step:
  Configured so far: ${CURRENT}
  .
  Create the VLANs, bridges and LACP bonds the management network needs,
@@ -67,6 +75,11 @@ Template: fwos/web-password-again
 Type: password
 Description: Re-enter the web panel password:
  Type the same password again to make sure it has no typo.
+
+Template: fwos/note
+Type: note
+Description: Bentara OS
+ ${MSG}
 
 Template: fwos/error
 Type: error
