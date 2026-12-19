@@ -44,6 +44,7 @@ Entri **Network Configuration** (diuji 2026-12-19 di QEMU/KVM, 3 NIC VirtIO: bon
 | N.6 | Finish → Management interface | Daftar `bond0.20`, `br0`, `bond0` (ens18/19/20 tidak ada); pilih `bond0.20`; *Go Back* membuka menu lagi |
 | N.7 | Manual, IP di VLAN 20 | Instalasi lanjut seperti biasa, paket terunduh lewat VLAN |
 | N.8 | Setelah reboot | `ip -d link`: `bond0` mode 802.3ad dengan ens18+ens19, `bond0.20` ber-IP tadi, `br0` dengan ens20; panel → Jaringan → Bond & bridge menampilkan bond0 dan br0, interface `mgmt` = bond0 VLAN 20 |
+| N.9 | Setelah IP diambil, *Go Back* ke menu utama → *Network Configuration* lagi → ganti interface (mis. bond0) | Menu terbuka lagi (bukan "Installation step failed"); "Configure the network" langsung jalan untuk interface baru, IP lama hilang dari NIC lama (diuji QEMU 2026-12-20) |
 
 Setelah ISO offline terpasang: `apt-cache policy suricata` dan `cat /etc/apt/sources.list.d/debian.sources` → sumber online `deb.debian.org` sudah terisi untuk update nanti.
 

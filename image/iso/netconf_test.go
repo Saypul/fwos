@@ -77,7 +77,7 @@ func newRun(t *testing.T, cmdline string, answers ...string) *run {
 	os.WriteFile(filepath.Join(r.dir, "cmdline"), []byte(cmdline+"\n"), 0o644)
 	os.WriteFile(filepath.Join(r.dir, "answers"), []byte(strings.Join(answers, "\n")+"\n"), 0o644)
 	os.WriteFile(filepath.Join(bin, "ip"), []byte(mockIP), 0o755)
-	for _, c := range []string{"debconf-loadtemplate", "modprobe", "insmod"} {
+	for _, c := range []string{"debconf-loadtemplate", "modprobe", "insmod", "logger"} {
 		os.WriteFile(filepath.Join(bin, c), []byte("#!/bin/sh\necho \""+c+" $*\" >> \"$T/log\"\n"), 0o755)
 	}
 	return r
@@ -109,7 +109,8 @@ func (r *run) exec(env ...string) (log, netconf string) {
 	cmd.Env = append([]string{"PATH=" + filepath.Join(r.dir, "bin") + ":/usr/bin:/bin", "T=" + r.dir,
 		"FWOS_DIR=" + r.fwos, "FWOS_SYS=" + r.sys, "FWOS_CONFMODULE=" + filepath.Join(r.dir, "confmodule"),
 		"FWOS_CMDLINE=" + filepath.Join(r.dir, "cmdline"), "FWOS_MODULES=" + filepath.Join(r.dir, "modules"),
-		"FWOS_LINK_WAIT=0", "FWOS_KEEPUP_MAX=1", "FWOS_TARGET=" + filepath.Join(r.dir, "target")}, env...)
+		"FWOS_LINK_WAIT=0", "FWOS_KEEPUP_MAX=1", "FWOS_TARGET=" + filepath.Join(r.dir, "target"),
+		"FWOS_STATUS=" + filepath.Join(r.dir, "status")}, env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		r.t.Fatalf("netconf.sh: %v\n%s", err, out)
@@ -244,5 +245,63 @@ func TestNetconfVirtualNICs(t *testing.T) {
 	}
 	if netconf != "BOND=bond0 active-backup ens18,ens19\n" {
 		t.Errorf("netconf = %q", netconf)
+	}
+}
+
+// Run again from the main menu after netcfg configured the network: the
+// old addresses are dropped and netcfg runs for the new choice. On a first
+// run netcfg is left to the main menu.
+func TestNetconfRunAgain(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		again  bool
+	}{{"install ok installed", true}, {"install ok unpacked", false}} {
+		r := newRun(t, "fwos/netconf=true",
+			"fwos/netconf done",
+			"fwos/mgmt-iface ens19 - bc:24:11:00:00:02",
+			"fwos/ip-method manual")
+		os.WriteFile(filepath.Join(r.dir, "status"), []byte("Package: ethdetect\nStatus: install ok installed\n\n"+
+			"Package: netcfg\nStatus: "+tc.status+"\nInstaller-Menu-Item: 1800\n\n"), 0o644)
+		os.WriteFile(filepath.Join(r.dir, "bin", "netcfg"), []byte("#!/bin/sh\necho netcfg >> \"$T/log\"\n"), 0o755)
+		log, _ := r.exec()
+		has(t, log, "logger -t fwos-netconf management ens19 (ens19), manual")
+		if again := strings.Contains(log, "\nnetcfg\n"); again != tc.again {
+			t.Errorf("%s: netcfg run = %v:\n%s", tc.status, again, log)
+		}
+		if tc.again {
+			has(t, log, "ip addr flush dev ens18", "ip addr flush dev ens20", "logger -t fwos-netconf netcfg run again: exit 0")
+			if strings.Contains(log, "flush dev lo\n") {
+				t.Error("flushed lo")
+			}
+		}
+	}
+}
+
+// register.sh adds the menu step as a complete entry: a package the
+// installer appends afterwards must not run into it.
+func TestRegisterEntry(t *testing.T) {
+	dir := t.TempDir()
+	status := filepath.Join(dir, "status")
+	os.WriteFile(status, []byte("Package: netcfg\nStatus: install ok installed\n"), 0o644)
+	script := os.Getenv("FWOS_REGISTER")
+	if script == "" {
+		script, _ = filepath.Abs("register.sh")
+	}
+	cmd := exec.Command("sh", script)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "FWOS_STATUS=" + status, "FWOS_INFO=" + dir}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("register.sh: %v\n%s", err, out)
+	}
+	f, _ := os.OpenFile(status, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("Package: apt-mirror-setup\nStatus: install ok installed\n")
+	f.Close()
+	b, _ := os.ReadFile(status)
+	entries := strings.Split(strings.TrimSpace(string(b)), "\n\n")
+	if len(entries) != 3 || !strings.HasPrefix(entries[1], "Package: fwos-netconf\n") ||
+		!strings.HasSuffix(entries[1], "\nInstaller-Menu-Item: 1750") {
+		t.Errorf("status:\n%s", b)
+	}
+	if l, err := os.Readlink(filepath.Join(dir, "fwos-netconf.postinst")); err != nil || l != "/fwos/netconf.sh" {
+		t.Errorf("postinst link = %q, %v", l, err)
 	}
 }

@@ -9,7 +9,8 @@
 # bridges and the chosen interface go to $FWOS/netconf for
 # install-target.sh, which passes them to fwctl init.
 #
-# Never fails the install: on any problem netcfg asks as usual.
+# Never fails the install: on any problem netcfg asks as usual. What it
+# does goes to the installer's syslog (tag fwos-netconf).
 FWOS=${FWOS_DIR:-/fwos}
 SYS=${FWOS_SYS:-/sys/class/net}
 STATE=$FWOS/netconf.state
@@ -18,7 +19,9 @@ debconf-loadtemplate fwos "$FWOS/fwos.templates" || exit 0
 db_capb backup
 db_settitle debian-installer/fwos-netconf/title
 
+log() { logger -t fwos-netconf "$*" 2>/dev/null; }
 msg() {
+	log "error: $1"
 	db_subst fwos/error MSG "$1"
 	db_fset fwos/error seen false
 	db_input critical fwos/error || true
@@ -135,6 +138,7 @@ add_bond() {
 	done
 	ip link set "$name" up
 	echo "bond $name $mode $members" >> "$STATE"
+	log "bond $name $mode $members"
 }
 
 add_bridge() {
@@ -154,9 +158,11 @@ add_bridge() {
 			ip link set "$m" up
 		done
 		ip link set "$name" up
+		log "bridge $name $members"
 		return
 	fi
 	first=${members%%,*}
+	log "bridge $name: no bridge driver, $first stands in"
 	echo "standin $name $first" >> "$STATE"
 	ip link set "$first" up
 	note "The bridge driver could not be loaded. During installation $name uses $first directly (same network); $name itself is created when Bentara OS starts."
@@ -195,6 +201,7 @@ add_vlan() {
 	ip link set "$dev" up
 	ip link add link "$dev" name "$dev.$id" type vlan id "$id"
 	ip link set "$dev.$id" up
+	log "vlan $parent.$id on $dev"
 }
 
 remove() {
@@ -222,6 +229,7 @@ remove() {
 	ip link del "$(installer_dev "$name")" >/dev/null 2>&1
 	grep -v "^[a-z]* $name " "$STATE" > "$STATE.new"
 	mv "$STATE.new" "$STATE"
+	log "removed $name"
 }
 
 network_menu() {
@@ -280,7 +288,8 @@ while :; do
 	break
 done
 db_get fwos/ip-method
-if [ "$RET" = dhcp ]; then
+method=$RET
+if [ "$method" = dhcp ]; then
 	db_set netcfg/disable_autoconfig false
 else
 	db_set netcfg/disable_autoconfig true
@@ -290,6 +299,7 @@ db_set netcfg/choose_interface "$(installer_dev "$dev")"
 db_fset netcfg/choose_interface seen true
 db_set netcfg/use_vlan false
 db_fset netcfg/use_vlan seen true
+log "management $dev ($(installer_dev "$dev")), $method"
 
 # netcfg takes every link down while it looks for a cable and brings up
 # only the chosen one: keep the bonds, bridges, their members and VLAN
@@ -313,4 +323,19 @@ fi
 	awk '$1 == "bond" {print "BOND=" $2 " " $3 " " $4} $1 == "bridge" {print "BRIDGE=" $2 " " $3}' "$STATE"
 	[ "$(installer_dev "$dev")" = "$dev" ] || echo "MGMT=$dev"
 } > "$FWOS/netconf"
+
+# Run again from the main menu after netcfg configured the network: the
+# main menu goes on past netcfg (udpkg keeps it configured), so the new
+# choice is applied here, after dropping the addresses of the old setup.
+# Go Back in netcfg returns to the main menu.
+if awk '/^Package: netcfg$/ {p = 1} p && /^Status:/ {print; exit} /^$/ {p = 0}' \
+	"${FWOS_STATUS:-/var/lib/dpkg/status}" 2>/dev/null | grep -q ' installed$'; then
+	for d in "$SYS"/*; do
+		[ "${d##*/}" = lo ] || ip addr flush dev "${d##*/}"
+	done
+	netcfg
+	rc=$?
+	log "netcfg run again: exit $rc"
+	[ "$rc" != 10 ] || exit 10
+fi
 exit 0
