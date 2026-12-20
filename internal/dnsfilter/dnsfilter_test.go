@@ -62,13 +62,13 @@ func TestSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	conf, _ := os.ReadFile(m.FilterPath())
-	for _, want := range []string{"address=/ads.example.com/10.10.1.1\naddress=/ads.example.com/::", "address=/judi.example/10.10.1.1",
+	for _, want := range []string{"address=/ads.example.com/10.10.1.1\naddress=/ads.example.com/::\nlocal=/ads.example.com/", "address=/judi.example/10.10.1.1",
 		"server=/ok.ads.example.com/#"} {
 		if !strings.Contains(string(conf), want) {
 			t.Errorf("filter lacks %q:\n%s", want, conf)
 		}
 	}
-	if strings.Contains(string(conf), "address=/plain.example.org/") {
+	if strings.Contains(string(conf), "address=/plain.example.org/") || strings.Contains(string(conf), "local=/plain.example.org/") {
 		t.Error("allowed domain still blocked")
 	}
 	if src, ok := m.Match("WWW.Ads.Example.com."); !ok || src != "ads" {
