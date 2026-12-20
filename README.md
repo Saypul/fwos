@@ -411,7 +411,7 @@ Menu **Firewall → Anti-DDoS** atau bagian `ddos:` di `config.yaml`. Berlaku un
 
 Pengaman: subnet firewall, route internal, `management.allow` (kecuali `0.0.0.0/0`) dan `ddos.allow` tidak pernah dibatasi. Subnet link internet sendiri **tidak** dikecualikan, hanya IP gateway-nya (VyOS), karena tetangga di subnet itu sama tidak tepercayanya dengan internet. Saat aktif, `tcp_synack_retries`, `tcp_max_syn_backlog` dan timeout SYN conntrack ikut disetel, dan `conntrack_max` bisa diperbesar.
 
-Halaman Anti-DDoS menampilkan paket yang ditahan per jenis, **penyerang teratas** 10 menit terakhir (dengan tombol blokir 24 jam) dan pemakaian tabel koneksi. Keterbatasan:
+Halaman Anti-DDoS (dan Dashboard) menampilkan paket yang ditahan **hari ini** (tidak ter-reset oleh Terapkan) dan sejak ruleset terakhir dimuat, per jenis, **penyerang teratas** 10 menit terakhir (dengan tombol blokir 24 jam) dan pemakaian tabel koneksi. Keterbatasan:
 - Serangan yang lebih besar dari bandwidth link internet memenuhi link sebelum sampai ke firewall; itu harus ditangani di hulu (ISP, scrubbing center, CDN).
 - Banyak pengguna di balik satu IP publik (NAT kantor/CGNAT) berbagi satu batas; naikkan batas atau tambahkan IP-nya ke `ddos.allow`.
 - Matikan anti-spoofing bila routing asimetris (trafik masuk dan keluar lewat jalur berbeda).
@@ -626,7 +626,7 @@ fwctl update -tag v0.11.0   # pasang versi tertentu (juga untuk turun versi)
 
 **Dari panel web (sejak 0.13.0):** menu **Sistem → Update**. Simpan token di sana sekali; panel mengecek GitHub tiap 6 jam dan menampilkan **"Update tersedia"** di pojok kanan atas. Klik, lalu **Pasang**; panel dimulai ulang dan Anda login lagi.
 
-Perubahan ruleset dari versi baru berlaku setelah apply berikutnya (panel: **Terapkan**, atau `fwctl apply`). Update paket Debian tetap lewat `apt update && apt upgrade`.
+Perubahan ruleset dari versi baru berlaku setelah konfigurasi diterapkan lagi. Setelah update, panel mendeteksi bila aturan yang terpasang masih buatan versi lama dan menampilkan banner **Terapkan ulang** (konfigurasi berjalan diterapkan lagi dengan konfirmasi seperti biasa); `fwctl status` menampilkan hal yang sama. Update paket Debian tetap lewat `apt update && apt upgrade`.
 
 **Dari versi ≤ 0.10.1** (belum punya `fwctl update`), cukup sekali secara manual:
 

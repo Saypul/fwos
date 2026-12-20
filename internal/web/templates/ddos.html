@@ -16,7 +16,7 @@
 <section class="panel">
   <h2 class="panel-title">Ringkasan</h2>
   <div class="kpis">
-    <div class="kpi"><span class="kpi-label">Paket ditahan</span><b class="kpi-value">{{$d.Total}}</b><span class="kpi-note">semua jenis, sejak ruleset dimuat</span></div>
+    <div class="kpi"><span class="kpi-label">Paket ditahan hari ini</span><b class="kpi-value">{{$d.Today}}</b><span class="kpi-note">{{$d.Total}} sejak ruleset dimuat ({{$d.Loaded}})</span></div>
     <div class="kpi"><span class="kpi-label">Sumber penyerang</span><b class="kpi-value">{{len $d.Offenders}}</b><span class="kpi-note">10 menit terakhir</span></div>
     <a class="kpi" href="/blocklist"><span class="kpi-label">Auto-ban aktif</span><b class="kpi-value">{{$d.Bans}}</b><span class="kpi-note">{{if $d.Run.Ban}}pelanggar berulang di-ban {{$d.BanMinutes}} menit{{else}}ban pelanggar nonaktif{{end}}</span></a>
     <div class="kpi"><span class="kpi-label">Tabel koneksi (conntrack)</span><b class="kpi-value">{{$d.CtPct}}<small>%</small></b>
@@ -29,8 +29,8 @@
   <section class="panel">
     <div class="panel-head"><h2 class="panel-title">Ditahan per jenis</h2></div>
     <div class="table-wrap flush"><table>
-    <thead><tr><th>Jenis</th><th>Keterangan</th><th class="num">Paket</th><th class="num">Data</th></tr></thead>
-    <tbody>{{range $d.Kinds}}<tr><td><b>{{.Label}}</b></td><td class="muted">{{.Note}}</td><td class="num">{{.Packets}}</td><td class="num">{{bytes .Bytes}}</td></tr>{{end}}</tbody>
+    <thead><tr><th>Jenis</th><th>Keterangan</th><th class="num">Hari ini</th><th class="num">Sejak {{$d.Loaded}}</th><th class="num">Data</th></tr></thead>
+    <tbody>{{range $d.Kinds}}<tr><td><b>{{.Label}}</b></td><td class="muted">{{.Note}}</td><td class="num">{{.Today}}</td><td class="num">{{.Packets}}</td><td class="num">{{bytes .Bytes}}</td></tr>{{end}}</tbody>
     </table></div>
   </section>
   <section class="panel">

@@ -61,6 +61,10 @@ type Server struct {
 	haTestPort  int // tests: the peer panel's port
 	dnsf        *dnsfilter.Manager
 	geo         *geoip.Manager
+	// outdated() cache, keyed on the running config and ruleset mtimes.
+	outdatedMu  sync.Mutex
+	outdatedKey string
+	outdatedVal bool
 	notify      *notify.Notifier
 	syslog      *syslogfwd.Forwarder
 	stats       *dailyStats
@@ -233,6 +237,7 @@ func (s *Server) Handler() http.Handler {
 	authed.HandleFunc("POST /config", s.configSave)
 	authed.HandleFunc("GET /apply", s.applyPage)
 	authed.HandleFunc("POST /apply", s.applyPost)
+	authed.HandleFunc("POST /reapply", s.reapplyPost)
 	authed.HandleFunc("POST /confirm", s.confirmPost)
 	authed.HandleFunc("POST /rollback", s.rollbackPost)
 	authed.HandleFunc("POST /discard", s.discardPost)
@@ -423,6 +428,7 @@ type page struct {
 	Pending  bool
 	Deadline time.Time
 	Dirty    bool
+	Outdated bool   // running config not yet applied with this version's rules
 	Back     string // current page, where apply/confirm return to
 	Version  string
 	Update   string // newer release available
@@ -446,6 +452,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, c *
 	}
 	p.Deadline, p.Pending = s.a.Pending()
 	p.Dirty = s.dirty()
+	p.Outdated = !p.Pending && !p.Dirty && s.outdated()
 	p.Back, p.Version, p.Update = r.URL.Path, s.Version, s.latestUpdate()
 	p.User, p.Role = user, role
 	// Render to a buffer: a template error must not leave half a page.
@@ -794,6 +801,49 @@ func (s *Server) applyPost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.emit("config", "info", "", "Konfigurasi diterapkan", fmt.Sprintf("Menunggu konfirmasi %d detik.", secs))
 	redirect(w, r, backTo(r, "/apply"), "msg", fmt.Sprintf("Diterapkan. Klik Konfirmasi dalam %d detik jika panel masih bisa diakses; kalau tidak, konfigurasi otomatis dikembalikan.", secs))
+}
+
+// reapplyPost applies the running configuration again, so an update's new
+// rules take effect; confirmed like any apply.
+func (s *Server) reapplyPost(w http.ResponseWriter, r *http.Request) {
+	secs, _ := strconv.Atoi(r.PostFormValue("confirm"))
+	secs = min(max(secs, 30), 1800)
+	s.mu.Lock()
+	c, err := config.Load(s.a.RunningPath())
+	if err == nil {
+		err = s.bl.Preserve(func() error {
+			return s.a.ApplyNote(c, time.Duration(secs)*time.Second, "panel "+who(r)+" (terapkan ulang)")
+		})
+	}
+	s.mu.Unlock()
+	if err != nil {
+		redirect(w, r, backTo(r, "/apply"), "err", err.Error())
+		return
+	}
+	s.emit("config", "info", "", "Aturan versi baru diterapkan", fmt.Sprintf("Konfigurasi berjalan diterapkan ulang; menunggu konfirmasi %d detik.", secs))
+	redirect(w, r, backTo(r, "/apply"), "msg", fmt.Sprintf("Diterapkan ulang. Klik Konfirmasi dalam %d detik jika panel masih bisa diakses; kalau tidak, aturan lama otomatis dikembalikan.", secs))
+}
+
+// outdated reports Applier.Outdated, recomputed only when the running
+// config or the installed ruleset changed (or the panel restarted, as it
+// does after an update).
+func (s *Server) outdated() bool {
+	key := ""
+	for _, p := range []string{s.a.RunningPath(), filepath.Join(s.a.Root, "etc/fwos/nftables.nft")} {
+		if fi, err := os.Stat(p); err == nil {
+			key += fi.ModTime().String() + "|"
+		}
+	}
+	s.outdatedMu.Lock()
+	defer s.outdatedMu.Unlock()
+	if key != s.outdatedKey {
+		out, err := s.a.Outdated()
+		s.outdatedVal, s.outdatedKey = err == nil && len(out) > 0, key
+		if len(out) > 0 {
+			log.Printf("ruleset from an older version: %s", strings.Join(out, ", "))
+		}
+	}
+	return s.outdatedVal
 }
 
 func (s *Server) confirmPost(w http.ResponseWriter, r *http.Request) {

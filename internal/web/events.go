@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -205,6 +206,63 @@ func (d *dailyStats) add(m map[string]uint64, key, id string, v uint64) {
 	} else {
 		m[key] += v
 	}
+}
+
+// today returns the day's totals of the report counters: what the samples
+// stored plus what the live counters gained since the last sample. Unlike
+// the live counters these survive the reset of every apply.
+func (d *dailyStats) today(day string, live map[string]counter) map[string]uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := map[string]uint64{}
+	if t := d.Days[day]; t != nil {
+		for k, v := range t.Counters {
+			out[k] = v
+		}
+	}
+	for _, id := range reportCounters {
+		prev, ok := d.last["c:"+id]
+		if !ok {
+			continue
+		}
+		if v := live[id].Packets; v >= prev {
+			out[id] += v - prev
+		} else {
+			out[id] += v
+		}
+	}
+	return out
+}
+
+// rulesetLoaded is when the live counters started: the last time the
+// ruleset was installed (apply, rollback) or the firewall booted.
+func (s *Server) rulesetLoaded() time.Time {
+	var t time.Time
+	if fi, err := os.Stat(filepath.Join(s.a.Root, "etc/fwos/nftables.nft")); err == nil {
+		t = fi.ModTime()
+	}
+	if b, err := os.ReadFile("/proc/uptime"); err == nil {
+		if f := strings.Fields(string(b)); len(f) > 0 {
+			if up, err := strconv.ParseFloat(f[0], 64); err == nil {
+				if boot := time.Now().Add(-time.Duration(up * float64(time.Second))); boot.After(t) {
+					t = boot
+				}
+			}
+		}
+	}
+	return t
+}
+
+// sinceLabel names a moment for "since …" notes: the time today, the date
+// otherwise.
+func sinceLabel(t time.Time) string {
+	if t.IsZero() {
+		return "-"
+	}
+	if y, m, d := t.Date(); y == time.Now().Year() && m == time.Now().Month() && d == time.Now().Day() {
+		return t.Format("15:04")
+	}
+	return t.Format("02/01 15:04")
 }
 
 func (s *Server) statsLoop() {

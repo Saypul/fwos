@@ -467,3 +467,29 @@ func TestRemovedRoutesAreDeleted(t *testing.T) {
 		t.Errorf("unchanged routes touched: %q", *calls)
 	}
 }
+
+// Right after an apply nothing is outdated; a ruleset written by another
+// version (here: edited) is reported until the running config is applied
+// again.
+func TestOutdatedAfterUpdate(t *testing.T) {
+	a, _ := setup(t)
+	c := example(t)
+	if err := a.Apply(c, 0); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := a.Outdated(); err != nil || len(out) != 0 {
+		t.Fatalf("fresh apply outdated: %v %v", out, err)
+	}
+	nft := filepath.Join(a.Root, "etc/fwos/nftables.nft")
+	b, _ := os.ReadFile(nft)
+	os.WriteFile(nft, append(b, "# old version\n"...), 0o644)
+	if out, _ := a.Outdated(); !slices.Equal(out, []string{"etc/fwos/nftables.nft"}) {
+		t.Errorf("outdated = %v", out)
+	}
+	if err := a.Apply(c, 0); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := a.Outdated(); len(out) != 0 {
+		t.Errorf("after re-apply: %v", out)
+	}
+}

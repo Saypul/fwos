@@ -141,6 +141,9 @@ func main() {
 			fmt.Printf("PENDING: auto-rollback in %s\n", time.Until(t).Round(time.Second))
 		} else {
 			fmt.Println("no pending apply")
+			if out, err := a.Outdated(); err == nil && len(out) > 0 {
+				fmt.Printf("rules of this version not applied yet (%s): run 'fwctl apply' to apply the running config again\n", strings.Join(out, ", "))
+			}
 		}
 	case "passwd":
 		err = passwd(users.New(a.StateDir()), *userName)

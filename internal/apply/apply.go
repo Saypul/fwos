@@ -366,6 +366,38 @@ func (a *Applier) snapshot() error {
 	return nil
 }
 
+// Outdated lists the installed files that differ from what this version
+// renders for the running configuration: after an update, the rules of the
+// new version are only in place once the running config is applied again.
+func (a *Applier) Outdated() ([]string, error) {
+	c, err := config.Load(a.RunningPath())
+	if err != nil {
+		return nil, err
+	}
+	var sec *wireguard.Secrets
+	if c.WireGuard.Enabled {
+		if sec, err = a.WGStore().Load(c); err != nil {
+			return nil, err
+		}
+	}
+	files, err := render.All(c, sec)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for name, body := range files {
+		t := target(name)
+		if t == "" {
+			continue
+		}
+		if b, err := os.ReadFile(a.p(t)); err != nil || string(b) != body {
+			out = append(out, t)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
 func (a *Applier) install(files render.Files) error {
 	if err := a.removeOwned(); err != nil {
 		return err

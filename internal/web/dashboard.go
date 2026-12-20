@@ -114,9 +114,10 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	bl := s.bl.Status()
 	cnt := ruleCounters()
+	today := s.stats.today(time.Now().Format("2006-01-02"), cnt)
 	var ddosDrops uint64
 	for _, k := range ddosKinds {
-		ddosDrops += cnt[k.ID].Packets
+		ddosDrops += today[k.ID]
 	}
 	ctCount, ctMax := conntrackUsage()
 	ctPct := 0

@@ -37,6 +37,7 @@ var ddosKinds = []struct{ ID, Label, Note string }{
 type ddosKind struct {
 	ID, Label, Note string
 	counter
+	Today uint64 // packets today, kept across applies
 }
 
 type offender struct {
@@ -110,11 +111,13 @@ func (s *Server) ddosPage(w http.ResponseWriter, r *http.Request) {
 		cand = run
 	}
 	cnt := ruleCounters()
+	today := s.stats.today(time.Now().Format("2006-01-02"), cnt)
 	var kinds []ddosKind
-	var total uint64
+	var total, totalToday uint64
 	for _, k := range ddosKinds {
-		kinds = append(kinds, ddosKind{k.ID, k.Label, k.Note, cnt[k.ID]})
+		kinds = append(kinds, ddosKind{k.ID, k.Label, k.Note, cnt[k.ID], today[k.ID]})
 		total += cnt[k.ID].Packets
+		totalToday += today[k.ID]
 	}
 	ctCount, ctMax := conntrackUsage()
 	ctPct := 0
@@ -126,7 +129,7 @@ func (s *Server) ddosPage(w http.ResponseWriter, r *http.Request) {
 		offenders = offenders[:50]
 	}
 	s.render(w, r, "ddos", cand, map[string]any{
-		"Run": run.DDoS, "Kinds": kinds, "Total": total, "Offenders": offenders,
+		"Run": run.DDoS, "Kinds": kinds, "Total": total, "Today": totalToday, "Loaded": sinceLabel(s.rulesetLoaded()), "Offenders": offenders,
 		"CtCount": ctCount, "CtMax": ctMax, "CtPct": ctPct, "Bans": len(s.bl.AutoBans()),
 		"BanMinutes": run.Blocklist.Auto.BanMinutes,
 	})

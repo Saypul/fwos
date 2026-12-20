@@ -92,6 +92,11 @@
   <form method="post" action="/apply"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}"><input type="hidden" name="confirm" value="120"><button class="go">Terapkan</button></form>
   <form method="post" action="/discard" data-confirm="Buang semua perubahan yang belum diterapkan?"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}"><button class="ghost">Batalkan</button></form>
 </div>
+{{else if .Outdated}}
+<div class="banner info" role="status">
+  <span>Bentara OS sudah diperbarui{{with .Version}} ke {{.}}{{end}}, tetapi aturan firewall versi ini belum diterapkan. Konfigurasi tidak berubah; hanya aturannya dibuat ulang.</span>
+  <form method="post" action="/reapply"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}"><input type="hidden" name="confirm" value="120"><button class="go">Terapkan ulang</button></form>
+</div>
 {{end}}
 {{end}}
 <main>

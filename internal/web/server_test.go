@@ -165,3 +165,32 @@ func TestDashboardShowsSystemAndSecurity(t *testing.T) {
 		t.Errorf("sysinfo = %+v", si)
 	}
 }
+
+// After an update the installed rules can come from the old version: the
+// panel offers to apply the running config again, with the usual confirm.
+func TestReapplyAfterUpdate(t *testing.T) {
+	ts, cl, a := newTestServer(t)
+	page := body(t)(cl.PostForm(ts.URL+"/login", url.Values{"password": {"correct-horse-battery"}}))
+	csrf := csrfRe.FindStringSubmatch(page)[1]
+	if strings.Contains(page, `action="/reapply"`) {
+		t.Fatal("fresh apply reported as outdated")
+	}
+	nft := filepath.Join(a.Root, "etc/fwos/nftables.nft")
+	b, _ := os.ReadFile(nft)
+	os.WriteFile(nft, append(b, "# ruleset of the previous version\n"...), 0o644)
+	page = body(t)(cl.Get(ts.URL + "/rules"))
+	if !strings.Contains(page, "aturan firewall versi ini belum diterapkan") || !strings.Contains(page, `action="/reapply"`) {
+		t.Fatalf("no reapply banner: %s", page)
+	}
+	page = body(t)(cl.PostForm(ts.URL+"/reapply", url.Values{"csrf": {csrf}, "confirm": {"120"}, "back": {"/rules"}}))
+	if !strings.Contains(page, "Rollback otomatis") || strings.Contains(page, `action="/reapply"`) {
+		t.Fatalf("reapply should be pending: %s", page)
+	}
+	if v := a.Versions(); len(v) == 0 || !strings.Contains(v[0].Note, "terapkan ulang") {
+		t.Errorf("history: %+v", v)
+	}
+	page = body(t)(cl.PostForm(ts.URL+"/confirm", url.Values{"csrf": {csrf}}))
+	if !strings.Contains(page, "dikonfirmasi") || strings.Contains(page, `action="/reapply"`) {
+		t.Fatalf("after confirm: %s", page)
+	}
+}

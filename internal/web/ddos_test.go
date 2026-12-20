@@ -41,7 +41,7 @@ func TestDDoSPanel(t *testing.T) {
 	}
 
 	page = body(t)(cl.Get(ts.URL + "/ddos"))
-	for _, want := range []string{"Aktif di zona core", `<summary class="group">Firewall`, `href="/ddos" class="on"`} {
+	for _, want := range []string{"Aktif di zona core", `<summary class="group">Firewall`, `href="/ddos" class="on"`, "Paket ditahan hari ini", "sejak ruleset dimuat"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("ddos page lacks %q", want)
 		}
@@ -134,4 +134,28 @@ func newRecorder(h http.Handler, host string) string {
 	h.ServeHTTP(rec, req)
 	b, _ := io.ReadAll(rec.Body)
 	return string(b)
+}
+
+// Today's numbers add what the live counters gained since the last sample to
+// the stored samples, also when an apply reset the counters in between.
+func TestStatsToday(t *testing.T) {
+	d := loadDailyStats(t.TempDir() + "/stats.json")
+	d.day("2026-12-20").Counters["ddos-syn"] = 40
+	d.last["c:ddos-syn"] = 10
+	for _, c := range []struct {
+		live uint64
+		want uint64
+	}{{15, 45}, {3, 43}, {10, 40}} {
+		got := d.today("2026-12-20", map[string]counter{"ddos-syn": {Packets: c.live}})
+		if got["ddos-syn"] != c.want {
+			t.Errorf("live %d: today = %d, want %d", c.live, got["ddos-syn"], c.want)
+		}
+	}
+	// Not sampled yet (fresh start): only what is stored.
+	if got := d.today("2026-12-20", map[string]counter{"ddos-udp": {Packets: 7}}); got["ddos-udp"] != 0 {
+		t.Errorf("unsampled counter counted: %d", got["ddos-udp"])
+	}
+	if got := d.today("2026-12-21", nil); got["ddos-syn"] != 0 {
+		t.Errorf("other day: %+v", got)
+	}
 }
