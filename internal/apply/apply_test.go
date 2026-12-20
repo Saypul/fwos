@@ -432,3 +432,38 @@ func TestBondChangesAreApplied(t *testing.T) {
 		t.Errorf("unchanged bond touched: %q", *calls)
 	}
 }
+
+// A route moved to another gateway or removed in the config is gone from
+// the kernel too: networkd keeps a route its reconfigured .network file no
+// longer lists (seen on Debian 13: the installer's default route stayed
+// next to the new one and won).
+func TestRemovedRoutesAreDeleted(t *testing.T) {
+	a, calls := setup(t)
+	c := example(t)
+	if err := a.Apply(c, 0); err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(*calls, func(s string) bool { return strings.HasPrefix(s, "ip route del") }) {
+		t.Fatalf("first apply: no ip route del expected: %q", *calls)
+	}
+	old := c.Routes[0]
+	c.Routes = c.Routes[1:]
+	*calls = nil
+	if err := a.Apply(c, 0); err != nil {
+		t.Fatal(err)
+	}
+	reload := slices.Index(*calls, "networkctl reload")
+	del := slices.IndexFunc(*calls, func(s string) bool {
+		return strings.HasPrefix(s, "ip route del "+old.To+" via "+old.Via+" dev ")
+	})
+	if del < 0 || del < reload {
+		t.Errorf("want %s via %s deleted after the reload: %q", old.To, old.Via, *calls)
+	}
+	*calls = nil
+	if err := a.Apply(c, 0); err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(*calls, func(s string) bool { return strings.HasPrefix(s, "ip route del") }) {
+		t.Errorf("unchanged routes touched: %q", *calls)
+	}
+}

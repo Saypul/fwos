@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,9 +80,12 @@ type Applier struct {
 	// files were replaced, with the file's text; activate deletes those no
 	// longer configured or changed (networkd never removes or updates an
 	// existing netdev itself). oldMembers maps each bond/bridge member to
-	// its master then, so members taken out are released.
+	// its master then, so members taken out are released. oldRoutes are
+	// the routes fwos's .network files configured then: networkd keeps a
+	// route its reconfigured file no longer lists, so activate deletes it.
 	oldLinks   map[string]string
 	oldMembers map[string]string
+	oldRoutes  map[string][]string
 }
 
 func New(self string) *Applier {
@@ -379,7 +383,7 @@ func (a *Applier) install(files render.Files) error {
 }
 
 func (a *Applier) removeOwned() error {
-	a.oldLinks, a.oldMembers = a.netdevLinks(), a.linkMembers()
+	a.oldLinks, a.oldMembers, a.oldRoutes = a.netdevLinks(), a.linkMembers(), a.networkRoutes()
 	files, err := a.installed()
 	if err != nil {
 		return err
@@ -397,7 +401,7 @@ func (a *Applier) removeOwned() error {
 // restoreFiles replaces every fwos-owned file with the snapshot. Files that
 // did not exist at snapshot time are removed.
 func (a *Applier) restoreFiles() error {
-	a.oldLinks, a.oldMembers = a.netdevLinks(), a.linkMembers()
+	a.oldLinks, a.oldMembers, a.oldRoutes = a.netdevLinks(), a.linkMembers(), a.networkRoutes()
 	owned, err := a.installed()
 	if err != nil {
 		return err
@@ -495,7 +499,13 @@ func (a *Applier) activate(prevWG, prevIDS, prevDNS, prevNTP, prevQoS, prevHA, p
 			a.Run("ip", "link", "del", l)
 		}
 	}
-	a.oldLinks, a.oldMembers = nil, nil
+	routes := a.networkRoutes()
+	for _, r := range slices.Sorted(maps.Keys(a.oldRoutes)) {
+		if _, ok := routes[r]; !ok {
+			a.Run("ip", append([]string{"route", "del"}, a.oldRoutes[r]...)...)
+		}
+	}
+	a.oldLinks, a.oldMembers, a.oldRoutes = nil, nil, nil
 	if err := a.activateWG(prevWG); err != nil {
 		return err
 	}
@@ -999,6 +1009,62 @@ func (a *Applier) linkMembers() map[string]string {
 		}
 	}
 	return members
+}
+
+// networkRoutes lists the routes fwos's .network files configure, each as
+// the arguments of "ip route del" keyed by themselves.
+func (a *Applier) networkRoutes() map[string][]string {
+	files, _ := filepath.Glob(a.p("etc/systemd/network/" + render.NetworkdPrefix + "*.network"))
+	routes := map[string][]string{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var dev string
+		var route map[string]string
+		add := func() {
+			if route == nil || route["Destination"] == "" {
+				return
+			}
+			args := []string{route["Destination"]}
+			if v := route["Gateway"]; v != "" {
+				args = append(args, "via", v)
+			}
+			if dev != "" {
+				args = append(args, "dev", dev)
+			}
+			if v := route["Table"]; v != "" {
+				args = append(args, "table", v)
+			}
+			if v := route["Metric"]; v != "" {
+				args = append(args, "metric", v)
+			}
+			routes[strings.Join(args, " ")] = args
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "[") {
+				add()
+				route = nil
+				if line == "[Route]" {
+					route = map[string]string{}
+				}
+				continue
+			}
+			k, v, ok := strings.Cut(line, "=")
+			if !ok {
+				continue
+			}
+			if k == "Name" && dev == "" {
+				dev = v
+			} else if route != nil {
+				route[k] = v
+			}
+		}
+		add()
+	}
+	return routes
 }
 
 func sortedKeys(m map[string]string) []string {
