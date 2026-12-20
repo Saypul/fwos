@@ -1,18 +1,23 @@
 package web
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"os"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"fwos/internal/blocklist"
 	"fwos/internal/config"
+	"fwos/internal/inspect"
 )
 
 // ddosKinds are the Anti-DDoS rule comments ("fwos:ddos-<kind>") with
@@ -206,9 +211,57 @@ func (s *Server) serveBlockPage() {
 		Handler:           s.BlockPageHandler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	go s.serveBlockPageTLS()
 	if err := srv.ListenAndServe(); err != nil {
 		fmt.Fprintf(os.Stderr, "block page: %v\n", err)
 	}
+}
+
+// serveBlockPageTLS answers HTTPS to the DNS filter's block address with a
+// certificate for the requested name from the firewall CA (the one SSL
+// inspection uses): clients with that CA installed see the page directly,
+// others after the certificate warning. Sites on the browsers' HSTS list
+// allow no way past the warning.
+func (s *Server) serveBlockPageTLS() {
+	srv := &http.Server{
+		Addr:              fmt.Sprintf(":%d", config.BlockPageTLSPort),
+		Handler:           s.BlockPageHandler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig:         s.blockPageTLS(),
+		ErrorLog:          log.New(io.Discard, "", 0), // clients refusing the certificate
+	}
+	if err := srv.ListenAndServeTLS("", ""); err != nil {
+		fmt.Fprintf(os.Stderr, "block page tls: %v\n", err)
+	}
+}
+
+// blockPageTLS issues the block page a certificate for each requested name;
+// the CA is loaded (or created) on the first connection.
+func (s *Server) blockPageTLS() *tls.Config {
+	var (
+		mu sync.Mutex
+		ca *inspect.CA
+	)
+	cert := func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if ca == nil {
+			name := "bentara"
+			if c, _ := s.running(); c != nil {
+				name = c.System.Hostname
+			}
+			var err error
+			if ca, err = inspect.LoadCA(s.inspectCADir(), name); err != nil {
+				return nil, err
+			}
+		}
+		host := hello.ServerName
+		if host == "" {
+			host = "blocked.invalid"
+		}
+		return ca.For(host)
+	}
+	return &tls.Config{GetCertificate: cert, MinVersion: tls.VersionTLS12}
 }
 
 // blockPrefix keeps the block page's own assets clear of the blocked

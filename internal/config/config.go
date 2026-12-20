@@ -1454,7 +1454,7 @@ func (c *Config) Validate() error {
 	if !bl.Active() && (len(bl.Feeds) > 0 || bl.Auto.Enabled) {
 		add("blocklist: feeds/auto need at least one zone in blocklist.zones")
 	}
-	if c.Management.WebPort == BlockPagePort || c.Management.WebPort == 80 {
+	if c.Management.WebPort == BlockPagePort || c.Management.WebPort == BlockPageTLSPort || c.Management.WebPort == 80 {
 		add("management.web_port %d is reserved", c.Management.WebPort)
 	}
 	c.validateWireGuard(add, zones)
@@ -1843,6 +1843,11 @@ func (c *Config) IDSHomeNet() []netip.Prefix {
 // BlockPagePort is where the firewall serves the "site blocked" page; web
 // requests to blocked destinations are redirected to it.
 const BlockPagePort = 8081
+
+// BlockPageTLSPort serves the same page over HTTPS for the DNS filter's
+// block address, with a certificate for the requested name signed by the
+// firewall CA: a warning on clients without that CA, the page after it.
+const BlockPageTLSPort = 8084
 
 func (c *Config) validateDDoS(add func(string, ...any), zones map[string]bool) {
 	d := c.DDoS

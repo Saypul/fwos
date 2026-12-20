@@ -52,12 +52,16 @@ func TestServicesRender(t *testing.T) {
 		`iifname { "ens20" } meta l4proto { tcp, udp } th dport 53 counter redirect to :53 comment "fwos:dns-force"`,
 		`iifname { "ens20" } tcp dport 853 counter reject with tcp reset comment "fwos:dns-force"`,
 		`iifname { "ens20" } ip daddr 10.30.0.1 tcp dport 80 counter redirect to :8081 comment "fwos:blockpage"`,
-		`tcp dport 8081 ct status dnat counter accept comment "fwos:blockpage"`,
+		`iifname { "ens20" } ip daddr 10.30.0.1 tcp dport 443 counter redirect to :8084 comment "fwos:blockpage"`,
+		`tcp dport { 8081, 8084 } ct status dnat counter accept comment "fwos:blockpage"`,
 		`iifname { "ens20" } udp dport 123 counter accept comment "fwos:ntp"`,
 	} {
 		if !strings.Contains(nft, want) {
 			t.Errorf("ruleset missing %q", want)
 		}
+	}
+	if strings.Contains(nft, "ip daddr 10.30.0.1 tcp dport 443 counter reject") {
+		t.Error("HTTPS to the block address is still reset instead of served")
 	}
 	if _, err := exec.LookPath("nft"); err == nil {
 		nft = strings.Replace(nft, BlocklistDir+"/*.nft", t.TempDir()+"/*.nft", 1)

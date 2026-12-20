@@ -83,12 +83,19 @@ func (m *Manager) Status() Status {
 
 // Match reports whether name (or a parent of it) is filtered and by what.
 func (m *Manager) Match(name string) (string, bool) {
+	_, src, ok := m.Lookup(name)
+	return src, ok
+}
+
+// Lookup is Match that also names the filtered domain that covers name:
+// name itself or one of its parents.
+func (m *Manager) Lookup(name string) (domain, src string, ok bool) {
 	name = strings.TrimSuffix(strings.ToLower(name), ".")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for d := name; d != ""; {
 		if src, ok := m.source[d]; ok {
-			return src, true
+			return d, src, true
 		}
 		_, rest, ok := strings.Cut(d, ".")
 		if !ok {
@@ -96,7 +103,7 @@ func (m *Manager) Match(name string) (string, bool) {
 		}
 		d = rest
 	}
-	return "", false
+	return "", "", false
 }
 
 // Sync brings the filter in line with the config: it downloads the lists

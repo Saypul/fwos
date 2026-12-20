@@ -260,7 +260,7 @@ func Nftables(c *config.Config) (string, error) {
 		iif "lo" accept
 `)
 	if BlockPageOn(c) {
-		fmt.Fprintf(&b, "\t\ttcp dport %d ct status dnat counter accept comment \"fwos:blockpage\"\n", config.BlockPagePort)
+		fmt.Fprintf(&b, "\t\ttcp dport { %d, %d } ct status dnat counter accept comment \"fwos:blockpage\"\n", config.BlockPagePort, config.BlockPageTLSPort)
 	}
 	b.WriteString(`		icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } limit rate 50/second accept
 		icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, echo-request, nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept

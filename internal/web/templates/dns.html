@@ -18,6 +18,20 @@
   </div>
 </section>
 
+<section class="panel" id="check">
+  <div class="panel-head"><h2 class="panel-title">Cek domain</h2></div>
+  <p class="panel-note muted">Apakah sebuah domain diblokir oleh filter yang sedang berjalan, dan oleh daftar mana. Domain induk ikut dicek: <code>www.situs.com</code> terblokir bila <code>situs.com</code> ada di daftar.</p>
+  <form class="form inline-form panel-foot" method="get" action="/dns#check">
+    <label class="grow">Domain atau URL<input name="check" required value="{{with $d.Check}}{{.Input}}{{end}}" placeholder="www.situs.com atau https://situs.com/halaman"></label><button>Cek</button></form>
+  {{with $d.Check}}<div class="panel-body">
+  {{if .Err}}<p class="flash err">{{.Err}}</p>
+  {{else if .Blocked}}<p><span class="pill bad">diblokir</span> <code>{{.Name}}</code> diblokir oleh {{if eq .Source "manual"}}<b>Blokir domain</b> (manual){{else}}daftar <b>{{.Source}}</b>{{end}}{{if ne .Domain .Name}}, lewat domain induk <code>{{.Domain}}</code>{{end}}.</p>
+    {{if .Allowed}}<p class="muted small">Domain ini ada di <i>Selalu izinkan</i>, tetapi domain induknya diblokir, dan blokir domain induk tetap berlaku untuk subdomainnya.</p>{{end}}
+  {{else}}<p><span class="pill ok">tidak diblokir</span> <code>{{.Name}}</code> {{if not $f.Enabled}}(filter domain nonaktif){{else if .Allowed}}ada di <i>Selalu izinkan</i>{{else}}tidak ada di daftar filter mana pun{{end}}.</p>
+    {{if and $f.Enabled (not .Allowed)}}<form method="post" action="/dns/domains/block"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="names" value="{{.Name}}"><button class="ghost">Blokir {{.Name}}</button></form>{{end}}
+  {{end}}</div>{{end}}
+</section>
+
 {{if $st.Enabled}}
 <div class="split even">
   <section class="panel"><div class="panel-head"><h2 class="panel-title">Domain diblokir teratas</h2></div>
@@ -102,7 +116,7 @@
       <label>Ukuran cache<input name="cache_size" type="number" min="0" value="{{.CacheSize}}"></label>
       <label>Perbarui daftar tiap (jam)<input name="update_hours" type="number" min="1" max="168" value="{{.Filter.UpdateHours}}"></label>
       <label class="check"><input type="checkbox" name="filter" {{if .Filter.Enabled}}checked{{end}}> Filter domain aktif</label>
-      <label class="check"><input type="checkbox" name="block_page" {{if .Filter.BlockPage}}checked{{end}}> Tampilkan halaman blokir {{with $d.BlockAddr}}({{.}}){{end}}, bukan NXDOMAIN</label>
+      <label class="check"><input type="checkbox" name="block_page" {{if .Filter.BlockPage}}checked{{end}}> Tampilkan halaman blokir {{with $d.BlockAddr}}({{.}}){{end}}, bukan NXDOMAIN <small class="muted">HTTPS memakai sertifikat CA Bentara: pasang CA dari menu <a href="/inspect">SSL inspection</a> di perangkat agar tanpa peringatan</small></label>
       <label class="check"><input type="checkbox" name="force" {{if .Force}}checked{{end}}> Paksa semua DNS klien lewat firewall (dan tolak DNS-over-TLS)</label>
       <label class="check"><input type="checkbox" name="query_log" {{if .QueryLog}}checked{{end}}> Log query (untuk statistik di atas)</label>
     </div>

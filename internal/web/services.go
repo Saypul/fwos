@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"fwos/internal/blocklist"
 	"fwos/internal/config"
 	"fwos/internal/render"
 )
@@ -269,8 +270,32 @@ func (s *Server) dnsPage(w http.ResponseWriter, r *http.Request) {
 		stats = s.parseDNSLog(s.unitLog("fwos-dns", "-1h"))
 	}
 	blockAddr, _ := c.DNSBlockAddr()
-	s.render(w, r, "dns", c, map[string]any{"Filter": s.dnsf.Status(), "Stats": stats, "RunDNS": run.DNS, "BlockAddr": blockAddr,
-		"Counters": ruleCounters()})
+	data := map[string]any{"Filter": s.dnsf.Status(), "Stats": stats, "RunDNS": run.DNS, "BlockAddr": blockAddr,
+		"Counters": ruleCounters()}
+	if q := r.URL.Query().Get("check"); q != "" {
+		data["Check"] = s.dnsCheck(q, run)
+	}
+	s.render(w, r, "dns", c, data)
+}
+
+// dnsCheck is the answer of "Cek domain": whether the running filter
+// blocks the name, through which domain and which list.
+type dnsCheck struct {
+	Input, Name, Domain, Source, Err string
+	Blocked, Allowed                 bool
+}
+
+func (s *Server) dnsCheck(q string, run *config.Config) dnsCheck {
+	ch := dnsCheck{Input: q}
+	name, err := blocklist.NormalizeDomain(q)
+	if err != nil {
+		ch.Err = err.Error()
+		return ch
+	}
+	ch.Name = name
+	ch.Domain, ch.Source, ch.Blocked = s.dnsf.Lookup(name)
+	ch.Allowed = slices.Contains(run.DNS.Filter.Allow, name)
+	return ch
 }
 
 func (s *Server) dnsSettings(w http.ResponseWriter, r *http.Request) {

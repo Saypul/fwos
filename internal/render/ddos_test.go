@@ -93,7 +93,7 @@ func TestBlockPageRender(t *testing.T) {
 		`type nat hook prerouting priority dstnat; policy accept;`,
 		`iifname != { "ens18" } ip daddr @bl_manual_v4 tcp dport 80 counter redirect to :8081 comment "fwos:blockpage"`,
 		`iifname != { "ens18" } ip daddr @bl_feed_v4 tcp dport 80 counter redirect to :8081`,
-		`tcp dport 8081 ct status dnat counter accept comment "fwos:blockpage"`,
+		`tcp dport { 8081, 8084 } ct status dnat counter accept comment "fwos:blockpage"`,
 		`iifname != { "ens18" } ip6 daddr @bl_manual_v6 tcp dport { 80, 443 } counter reject with tcp reset comment "fwos:blockpage"`,
 	} {
 		if !strings.Contains(nft, want) {

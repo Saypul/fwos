@@ -200,7 +200,7 @@ func serviceRules(c *config.Config) (input, forward []string, natPre string) {
 		if f := c.DNS.Filter; f.Enabled && f.BlockPage {
 			if a, ok := c.DNSBlockAddr(); ok {
 				fmt.Fprintf(&nat, "\t\tiifname %s ip daddr %s tcp dport 80 counter redirect to :%d comment \"fwos:blockpage\"\n", ds, a, config.BlockPagePort)
-				input = append(input, fmt.Sprintf(`iifname %s ip daddr %s tcp dport 443 counter reject with tcp reset comment "fwos:blockpage"`, ds, a))
+				fmt.Fprintf(&nat, "\t\tiifname %s ip daddr %s tcp dport 443 counter redirect to :%d comment \"fwos:blockpage\"\n", ds, a, config.BlockPageTLSPort)
 			}
 		}
 	}

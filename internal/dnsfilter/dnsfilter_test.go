@@ -74,6 +74,9 @@ func TestSync(t *testing.T) {
 	if src, ok := m.Match("WWW.Ads.Example.com."); !ok || src != "ads" {
 		t.Errorf("match subdomain: %q %v", src, ok)
 	}
+	if d, src, ok := m.Lookup("Promo.WWW.ads.example.com"); !ok || d != "ads.example.com" || src != "ads" {
+		t.Errorf("lookup = %q %q %v", d, src, ok)
+	}
 	if src, _ := m.Match("judi.example"); src != "manual" {
 		t.Errorf("manual source = %q", src)
 	}

@@ -1,6 +1,10 @@
 package web
 
 import (
+	"crypto/tls"
+	"crypto/x509"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -8,6 +12,7 @@ import (
 	"testing"
 
 	"fwos/internal/config"
+	"fwos/internal/inspect"
 	"fwos/internal/render"
 )
 
@@ -100,6 +105,21 @@ func TestServicesPanel(t *testing.T) {
 			t.Errorf("dns page lacks %q", want)
 		}
 	}
+	// Cek domain: blocked through a parent, blocked although allowed (its
+	// parent wins), free, and a bad name.
+	for q, wants := range map[string][]string{
+		"https://WWW.Judi.Example/promo": {"pill bad", "<code>www.judi.example</code>", "<b>Blokir domain</b> (manual)", "lewat domain induk <code>judi.example</code>"},
+		"ok.tiktok.com":                  {"pill bad", "lewat domain induk <code>tiktok.com</code>", "Selalu izinkan</i>, tetapi"},
+		"github.com":                     {"pill ok", "tidak ada di daftar filter", `name="names" value="github.com"`},
+		"bad domain!":                    {"flash err"},
+	} {
+		page := body(t)(cl.Get(ts.URL + "/dns?check=" + url.QueryEscape(q)))
+		for _, want := range wants {
+			if !strings.Contains(page, want) {
+				t.Errorf("check %q lacks %q", q, want)
+			}
+		}
+	}
 	if st := srv.parseDNSLog(srv.unitLog("", "")); st.Queries != 3 || st.Blocked != 1 || st.TopClients[0].Key != "10.255.1.50" {
 		t.Errorf("stats = %+v", st)
 	}
@@ -109,6 +129,29 @@ func TestServicesPanel(t *testing.T) {
 	rec := newRecorder(h, "www.judi.example")
 	if !strings.Contains(rec, "filter DNS") {
 		t.Errorf("block page reason:\n%s", rec)
+	}
+	// Over HTTPS: a certificate for the asked name from the firewall CA,
+	// trusted by a client that has that CA, and the same page.
+	ca, err := inspect.LoadCA(srv.inspectCADir(), "bentara")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsSrv := httptest.NewUnstartedServer(h)
+	tlsSrv.TLS = srv.blockPageTLS()
+	tlsSrv.StartTLS()
+	defer tlsSrv.Close()
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(ca.PEM)
+	tc := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "www.judi.example"}}}
+	req, _ := http.NewRequest("GET", tlsSrv.URL+"/promo", nil)
+	req.Host = "www.judi.example"
+	resp, err := tc.Do(req)
+	if err != nil {
+		t.Fatalf("https block page: %v", err)
+	}
+	page = body(t)(resp, nil)
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(page, "filter DNS") {
+		t.Errorf("https block page %d:\n%s", resp.StatusCode, page)
 	}
 
 	post("/ntp/settings", url.Values{"zones": {"dist"}, "servers": {"id.pool.ntp.org"}})
